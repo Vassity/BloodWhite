@@ -1,0 +1,1513 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BloodWhite — PC Cleaner &amp; App Updater</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-0: #08090c;
+      --surface-1: #13161d;
+      --surface-2: #1a1e28;
+      --surface-3: #232936;
+      --bevel: rgba(255, 255, 255, 0.09);
+      --border: rgba(255, 255, 255, 0.07);
+      --border-hi: rgba(255, 255, 255, 0.16);
+      --red: #dc2626;
+      --red-hi: #ef4444;
+      --red-deep: #7f1d1d;
+      --white: #f8fafc;
+      --text-2: #a8b0bf;
+      --text-3: #6e7688;
+      --amber: #f59e0b;
+      --green: #10b981;
+      --cyan: #38bdf8;
+      --radius-lg: 20px;
+      --radius-md: 14px;
+      --mono: "JetBrainsMono Nerd Font", "JetBrains Mono", "Cascadia Mono", "Adwaita Mono", ui-monospace, monospace;
+      --display: "Space Grotesk", "Adwaita Sans", "Noto Sans", system-ui, sans-serif;
+      --sans: "Plus Jakarta Sans", "Adwaita Sans", "Noto Sans", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      height: 100%;
+      background-color: var(--bg-0);
+      color: var(--white);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    /* Subtle dark carbon chassis + soft Rosso ambient glow */
+    body {
+      background-image:
+        radial-gradient(ellipse 75% 42% at 50% -10%, rgba(220, 38, 38, 0.17) 0%, transparent 65%),
+        radial-gradient(ellipse 40% 30% at 88% 105%, rgba(255, 255, 255, 0.03) 0%, transparent 60%),
+        repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.013) 0px, rgba(255, 255, 255, 0.013) 1px, transparent 1px, transparent 7px),
+        repeating-linear-gradient(-45deg, rgba(0, 0, 0, 0.25) 0px, rgba(0, 0, 0, 0.25) 1px, transparent 1px, transparent 7px);
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
+
+    .app {
+      width: 100%;
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 18px 22px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      flex: 1;
+    }
+
+    /* Glass card with hover sheen */
+    .glass-card {
+      position: relative;
+      background: linear-gradient(165deg, rgba(28, 32, 42, 0.94) 0%, rgba(15, 18, 24, 0.96) 100%);
+      border: 1px solid var(--border);
+      border-top-color: var(--bevel);
+      border-radius: var(--radius-lg);
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+      overflow: hidden;
+      transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+    }
+    .glass-card::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background: radial-gradient(420px circle at var(--mx, 50%) var(--my, 0%), rgba(255, 255, 255, 0.065), transparent 52%);
+      opacity: 0;
+      transition: opacity 0.25s ease;
+    }
+    .glass-card:hover::before { opacity: 1; }
+    .glass-card:hover { border-color: var(--border-hi); }
+
+    /* Top Bar */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 10px 14px;
+      border-radius: 16px;
+      background: rgba(16, 18, 24, 0.85);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(14px);
+    }
+    .brand { display: flex; align-items: center; gap: 11px; }
+    .brand-logo {
+      width: 34px; height: 34px; border-radius: 10px;
+      border: 1px solid rgba(220, 38, 38, 0.45);
+      box-shadow: 0 0 16px rgba(220, 38, 38, 0.26);
+    }
+    .brand-name { display: flex; align-items: center; gap: 7px; font-family: var(--display); font-size: 16px; font-weight: 700; letter-spacing: 2.2px; }
+    .brand-meta { font-size: 11px; color: var(--text-3); }
+
+    /* Navigation Tabs */
+    .nav {
+      display: flex; gap: 3px; padding: 4px; border-radius: 999px;
+      background: rgba(9, 10, 14, 0.9); border: 1px solid var(--border);
+    }
+    .nav-btn {
+      background: transparent; border: none; color: var(--text-2);
+      font-family: var(--sans); font-size: 12.5px; font-weight: 700;
+      padding: 7px 15px; border-radius: 999px; cursor: pointer;
+      display: flex; align-items: center; gap: 6px;
+      transition: color 0.16s ease, background 0.18s ease, transform 0.12s ease;
+    }
+    .nav-btn:hover { color: var(--white); background: rgba(255, 255, 255, 0.05); }
+    .nav-btn:active { transform: scale(0.96); }
+    .nav-btn.active {
+      color: var(--white);
+      background: linear-gradient(135deg, rgba(220, 38, 38, 0.94), rgba(153, 27, 27, 0.96));
+      box-shadow: 0 2px 14px rgba(220, 38, 38, 0.42);
+    }
+    .nav-count {
+      font-family: var(--mono); font-size: 10px; font-variant-numeric: tabular-nums;
+      padding: 1px 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.14);
+    }
+    .nav-btn.active .nav-count { background: rgba(0, 0, 0, 0.28); }
+
+    .top-actions { display: flex; align-items: center; gap: 7px; }
+    .icon-pill {
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--text-2);
+      font-family: var(--sans); font-size: 11.5px; font-weight: 700;
+      padding: 7px 12px; border-radius: 999px; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 6px;
+      transition: all 0.16s ease;
+    }
+    .icon-pill:hover { color: var(--white); background: var(--surface-3); border-color: var(--border-hi); transform: translateY(-1px); }
+    .icon-pill:active { transform: scale(0.95); }
+    .icon-pill.on { color: var(--white); border-color: rgba(220, 38, 38, 0.65); }
+    .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); }
+    .icon-pill.on .dot { background: var(--red-hi); box-shadow: 0 0 8px var(--red-hi); }
+
+    /* Live Progress Bar */
+    .ticker {
+      display: flex; align-items: center; gap: 12px;
+      padding: 10px 14px; border-radius: 12px;
+      background: rgba(11, 13, 18, 0.92); border: 1px solid var(--border);
+      font-size: 12.5px; color: var(--text-2); min-height: 40px;
+    }
+    .ticker-pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex-shrink: 0; }
+    .ticker.busy .ticker-pulse { background: var(--red-hi); box-shadow: 0 0 12px var(--red-hi); animation: pulse 0.9s infinite; }
+    .ticker.error .ticker-pulse { background: var(--amber); }
+    .ticker-msg { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--white); font-weight: 500; }
+    .ticker-bar-wrap { width: 170px; height: 6px; border-radius: 999px; background: #1c202a; overflow: hidden; flex-shrink: 0; }
+    .ticker-bar {
+      height: 100%; width: 0%; border-radius: 999px;
+      background: linear-gradient(90deg, #991b1b, var(--red-hi));
+      box-shadow: 0 0 10px var(--red-hi); transition: width 0.22s ease;
+    }
+    .ticker-pct { font-family: var(--mono); font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text-2); min-width: 38px; text-align: right; }
+    @keyframes pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.45); opacity: 0.55; } }
+
+    /* Phone Companion Banner */
+    .companion-banner {
+      display: none; align-items: center; justify-content: space-between; gap: 14px;
+      padding: 12px 16px; border-radius: 14px;
+      background: linear-gradient(90deg, rgba(220, 38, 38, 0.14), rgba(19, 22, 29, 0.96));
+      border: 1px solid rgba(220, 38, 38, 0.45);
+    }
+    .companion-banner.open { display: flex; }
+    .companion-url { font-family: var(--mono); font-size: 12px; color: var(--text-2); margin-top: 2px; }
+    .pin-chip {
+      font-family: var(--mono); font-size: 16px; font-weight: 800; letter-spacing: 3px;
+      color: var(--white); background: #0a0b0f; border: 1px solid var(--red);
+      padding: 7px 14px; border-radius: 10px;
+    }
+
+    /* Views */
+    .view { display: none; flex-direction: column; gap: 16px; animation: fadeUp 0.22s ease; }
+    .view.active { display: flex; }
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+
+    /* Hero 2-Step Cards */
+    .hero-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    .hero-card { padding: 26px 24px 22px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+
+    .step-badge {
+      font-size: 11px; font-weight: 700; letter-spacing: 0.4px;
+      padding: 4px 12px; border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06); color: var(--text-2);
+      border: 1px solid var(--border);
+    }
+    .step-badge.ready {
+      background: rgba(220, 38, 38, 0.16); color: #fca5a5;
+      border-color: rgba(220, 38, 38, 0.4);
+    }
+    .step-badge.done {
+      background: rgba(16, 185, 129, 0.16); color: #6ee7b7;
+      border-color: rgba(16, 185, 129, 0.4);
+    }
+
+    .hero-title { font-family: var(--display); font-size: 23px; font-weight: 700; letter-spacing: 0.1px; }
+    .hero-desc { font-size: 13px; color: var(--text-2); max-width: 340px; line-height: 1.45; min-height: 38px; }
+
+    /* Tachometer Dial + Generously Sized Center Button */
+    .dial-wrap { position: relative; width: 256px; height: 256px; display: grid; place-items: center; margin: 4px 0; }
+    .dial-svg { position: absolute; inset: 0; width: 256px; height: 256px; transform: rotate(135deg); filter: drop-shadow(0 8px 24px rgba(0, 0, 0, 0.58)); }
+    .dial-track { fill: none; stroke: rgba(255, 255, 255, 0.08); stroke-width: 10; stroke-linecap: round; }
+    .dial-arc { fill: none; stroke-width: 10; stroke-linecap: round; transition: stroke-dashoffset 0.5s cubic-bezier(0.22, 1, 0.36, 1); }
+    .dial-arc.clean { stroke: url(#gradRed); filter: drop-shadow(0 0 8px rgba(239, 68, 68, 0.72)); }
+    .dial-arc.update { stroke: url(#gradSteel); filter: drop-shadow(0 0 7px rgba(248, 250, 252, 0.4)); }
+    .dial-arc.done { stroke: #10b981; filter: drop-shadow(0 0 8px rgba(16, 185, 129, 0.6)); }
+
+    .dial-halo {
+      position: absolute; width: 192px; height: 192px; border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.09); pointer-events: none;
+      transition: transform 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
+    }
+    .dial-wrap:hover .dial-halo { transform: scale(1.04); border-color: rgba(220, 38, 38, 0.52); box-shadow: 0 0 32px rgba(220, 38, 38, 0.28); }
+    .dial-wrap.running .dial-halo { animation: haloSpin 2.2s linear infinite; border-style: dashed; border-color: var(--red-hi); }
+    @keyframes haloSpin { to { transform: rotate(360deg); } }
+
+    .start-btn {
+      position: relative; z-index: 2; width: 168px; height: 168px; border-radius: 50%;
+      padding: 16px;
+      border: 2px solid rgba(255, 255, 255, 0.28); cursor: pointer;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
+      color: var(--white);
+      transition: transform 0.15s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.22s ease;
+    }
+    .start-btn.scan {
+      background:
+        radial-gradient(circle at 32% 24%, rgba(255, 255, 255, 0.18), transparent 44%),
+        radial-gradient(circle at 50% 60%, #272d3a 0%, #151821 72%, #0c0e13 100%);
+      border-color: rgba(220, 38, 38, 0.65);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65), inset 0 2px 4px rgba(255, 255, 255, 0.18);
+    }
+    .start-btn.action {
+      background:
+        radial-gradient(circle at 32% 24%, rgba(255, 255, 255, 0.28), transparent 44%),
+        radial-gradient(circle at 50% 60%, #ef4444 0%, #dc2626 52%, #7f1d1d 100%);
+      border-color: rgba(255, 255, 255, 0.6);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65), 0 0 32px rgba(220, 38, 38, 0.55), inset 0 2px 5px rgba(255, 255, 255, 0.35);
+    }
+    .start-btn.done {
+      background:
+        radial-gradient(circle at 32% 24%, rgba(255, 255, 255, 0.24), transparent 44%),
+        radial-gradient(circle at 50% 60%, #10b981 0%, #059669 65%, #065f46 100%);
+      border-color: rgba(255, 255, 255, 0.45);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.6), 0 0 26px rgba(16, 185, 129, 0.42);
+    }
+    .start-btn:hover:not(:disabled) { transform: translateY(-2px) scale(1.04); border-color: var(--white); }
+    .start-btn:active:not(:disabled) { transform: scale(0.95); }
+    .start-btn:disabled { opacity: 0.72; cursor: wait; }
+
+    .start-top { font-family: var(--mono); font-size: 9.5px; font-weight: 700; letter-spacing: 1.8px; opacity: 0.78; text-transform: uppercase; }
+    .start-main { font-family: var(--display); font-size: 22px; font-weight: 700; letter-spacing: 1.4px; line-height: 1.05; white-space: nowrap; }
+    .start-sub { font-family: var(--mono); font-size: 11px; font-variant-numeric: tabular-nums; opacity: 0.88; white-space: nowrap; }
+
+    .hero-links { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 4px; }
+
+    /* Buttons */
+    .btn {
+      font-family: var(--sans); font-size: 12.5px; font-weight: 700;
+      padding: 9px 16px; border-radius: 999px;
+      border: 1px solid var(--border-hi); background: var(--surface-2); color: var(--white);
+      cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+      transition: all 0.15s ease;
+    }
+    .btn:hover:not(:disabled) { background: var(--surface-3); border-color: rgba(255, 255, 255, 0.28); transform: translateY(-1px); }
+    .btn:active:not(:disabled) { transform: scale(0.96); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-red {
+      background: linear-gradient(135deg, var(--red-hi), #b91c1c);
+      border-color: rgba(255, 255, 255, 0.35);
+      box-shadow: 0 4px 18px rgba(220, 38, 38, 0.38);
+    }
+    .btn-red:hover:not(:disabled) { background: linear-gradient(135deg, #f87171, var(--red)); box-shadow: 0 6px 24px rgba(239, 68, 68, 0.55); }
+
+    /* Summary Cards */
+    .stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .stat-card { padding: 16px 18px; display: flex; flex-direction: column; gap: 4px; }
+    .stat-label { font-size: 11px; font-weight: 700; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.8px; }
+    .stat-value { font-family: var(--display); font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.4px; }
+    .stat-value.red { color: var(--red-hi); }
+    .stat-value.green { color: var(--green); }
+    .stat-sub { font-size: 12px; color: var(--text-2); }
+
+    /* Toolbars & Switches */
+    .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 14px 16px; }
+    .toolbar-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .switch-label { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; color: var(--text-2); cursor: pointer; }
+    .switch-label input {
+      appearance: none; width: 34px; height: 19px; border-radius: 999px;
+      background: #232733; border: 1px solid var(--border-hi); position: relative; cursor: pointer;
+      transition: background 0.18s ease;
+    }
+    .switch-label input::after {
+      content: ""; position: absolute; width: 13px; height: 13px; border-radius: 50%;
+      top: 2px; left: 2px; background: var(--white); transition: transform 0.18s ease;
+    }
+    .switch-label input:checked { background: var(--red); border-color: var(--red-hi); }
+    .switch-label input:checked::after { transform: translateX(15px); }
+
+    /* Categories (Junk Files View) */
+    .cat-list { display: flex; flex-direction: column; gap: 10px; }
+    .cat-card {
+      border-radius: var(--radius-md);
+      background: linear-gradient(180deg, rgba(25, 29, 38, 0.92), rgba(16, 18, 24, 0.96));
+      border: 1px solid var(--border); overflow: hidden;
+      transition: border-color 0.18s ease, transform 0.15s ease;
+    }
+    .cat-card:hover { border-color: var(--border-hi); transform: translateY(-1px); }
+    .cat-header { display: flex; align-items: center; gap: 12px; padding: 13px 16px; cursor: pointer; }
+    .chk {
+      appearance: none; width: 20px; height: 20px; border-radius: 6px;
+      border: 1.5px solid #475569; background: #0d0f14; cursor: pointer; flex-shrink: 0;
+      display: grid; place-items: center; transition: all 0.15s ease;
+    }
+    .chk:hover { border-color: var(--red-hi); }
+    .chk:checked { background: var(--red); border-color: var(--red-hi); }
+    .chk:checked::after { content: "✓"; color: var(--white); font-size: 13px; font-weight: 900; }
+    .cat-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+    .cat-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .cat-title { font-size: 14px; font-weight: 700; }
+    .cat-sub { font-size: 12px; color: var(--text-2); }
+    .cat-progress { height: 3px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); overflow: hidden; margin-top: 5px; }
+    .cat-progress > div { height: 100%; background: linear-gradient(90deg, var(--red-deep), var(--red-hi)); transition: width 0.3s ease; }
+    .cat-right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+    .cat-size { font-family: var(--mono); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 72px; text-align: right; }
+    .cat-chevron { font-size: 11px; color: var(--text-3); transition: transform 0.2s ease; }
+    .cat-card.expanded .cat-chevron { transform: rotate(180deg); color: var(--white); }
+
+    /* Tags */
+    .tag { font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 999px; letter-spacing: 0.2px; }
+    .tag-lock { background: rgba(148, 163, 184, 0.14); color: var(--text-2); border: 1px solid rgba(148, 163, 184, 0.25); }
+    .tag-warn { background: rgba(245, 158, 11, 0.14); color: var(--amber); border: 1px solid rgba(245, 158, 11, 0.32); }
+    .tag-safe { background: rgba(16, 185, 129, 0.14); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.28); }
+    .tag-prot { background: rgba(220, 38, 38, 0.16); color: #fca5a5; border: 1px solid rgba(220, 38, 38, 0.35); }
+    .tag-src { background: rgba(56, 189, 248, 0.14); color: var(--cyan); border: 1px solid rgba(56, 189, 248, 0.28); }
+    .tag-muted { background: rgba(255, 255, 255, 0.06); color: var(--text-3); border: 1px solid var(--border); }
+
+    .inspector { display: none; border-top: 1px solid var(--border); background: rgba(8, 9, 12, 0.72); max-height: 250px; overflow-y: auto; padding: 8px 12px; }
+    .cat-card.expanded .inspector { display: block; }
+    .inspect-row { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 7px; font-family: var(--mono); font-size: 11px; }
+    .inspect-row:hover { background: rgba(255, 255, 255, 0.04); }
+    .inspect-path { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .inspect-size { color: var(--white); font-variant-numeric: tabular-nums; }
+
+    /* App Updates View */
+    .update-list { display: flex; flex-direction: column; gap: 8px; }
+    .upd-row {
+      display: grid; grid-template-columns: 1.4fr 1.1fr auto auto; gap: 12px; align-items: center;
+      padding: 13px 16px; border-radius: var(--radius-md);
+      background: linear-gradient(180deg, rgba(25, 29, 38, 0.9), rgba(15, 18, 24, 0.95));
+      border: 1px solid var(--border); transition: border-color 0.16s ease, transform 0.15s ease;
+    }
+    .upd-row:hover { border-color: var(--border-hi); transform: translateY(-1px); }
+    .upd-name { font-size: 14px; font-weight: 700; }
+    .upd-ver { font-family: var(--mono); font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+    .upd-ver .arrow { color: var(--red-hi); margin: 0 6px; }
+    .upd-ver .new { color: var(--white); font-weight: 700; }
+
+    .notice-box {
+      padding: 11px 15px; border-radius: 12px; font-size: 12.5px; color: var(--text-2);
+      background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.25);
+    }
+
+    .empty { padding: 38px 20px; text-align: center; color: var(--text-3); font-size: 13px; display: flex; flex-direction: column; gap: 8px; align-items: center; }
+    .empty strong { color: var(--white); font-size: 15px; }
+
+    /* History Log */
+    .log-box { padding: 12px; background: rgba(7, 8, 11, 0.94); border-radius: var(--radius-md); border: 1px solid var(--border); max-height: 410px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; font-family: var(--mono); font-size: 11.5px; }
+    .log-entry { display: grid; grid-template-columns: 74px 104px 1fr auto; gap: 10px; padding: 5px 8px; border-radius: 6px; align-items: center; }
+    .log-entry:hover { background: rgba(255, 255, 255, 0.035); }
+    .log-ts { color: var(--text-3); }
+    .log-msg { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .log-size { color: var(--white); font-variant-numeric: tabular-nums; }
+    .search-input { background: #0a0c10; border: 1px solid var(--border-hi); color: var(--white); font-size: 12px; padding: 8px 13px; border-radius: 999px; outline: none; width: 210px; }
+    .search-input:focus { border-color: var(--red-hi); }
+
+    /* Memory & Maintenance additions */
+    .mem-card { padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
+    .mem-bar-head { display: flex; justify-content: space-between; font-size: 12.5px; }
+    .mem-bar-head strong { font-size: 13px; }
+    .mem-bar-head span { font-family: var(--mono); font-size: 11.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+    .mem-bar-track { height: 10px; border-radius: 999px; background: #1a1e28; border: 1px solid var(--border); overflow: hidden; display: flex; }
+    .mem-bar-used { height: 100%; background: linear-gradient(90deg, #dc2626, #f8fafc); transition: width 0.35s ease; }
+    .mem-bar-cache { height: 100%; background: rgba(148, 163, 184, 0.38); transition: width 0.35s ease; }
+    .mem-note { font-size: 12px; color: var(--text-2); line-height: 1.45; padding-top: 2px; }
+
+    .section-title { font-size: 11px; font-weight: 800; letter-spacing: 1.4px; color: var(--text-3); text-transform: uppercase; margin-top: 6px; padding-left: 4px; }
+    .app-row {
+      display: grid; grid-template-columns: 1fr auto auto auto; gap: 10px; align-items: center;
+      padding: 11px 15px; border-radius: var(--radius-md);
+      background: linear-gradient(180deg, rgba(25, 29, 38, 0.92), rgba(15, 18, 24, 0.95));
+      border: 1px solid var(--border); transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+    .app-row:hover { border-color: var(--border-hi); transform: translateY(-1px); }
+    .app-info { min-width: 0; }
+    .app-name { font-size: 13.5px; font-weight: 700; }
+    .app-sub { font-size: 11.5px; color: var(--text-2); }
+    .app-ram { font-family: var(--mono); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 72px; text-align: right; }
+    .act-btn {
+      width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--border-hi);
+      background: var(--surface-2); color: var(--white); font-size: 13px; font-weight: 800;
+      cursor: pointer; display: grid; place-items: center; transition: all 0.15s ease;
+    }
+    .act-btn:hover { background: var(--surface-3); border-color: var(--white); transform: scale(1.08); }
+    .act-btn.force:hover { background: var(--red); border-color: var(--red-hi); box-shadow: 0 0 12px rgba(239, 68, 68, 0.55); }
+
+    .maint-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
+    .maint-btn {
+      padding: 11px 13px; border-radius: 12px; border: 1px solid var(--border-hi);
+      background: linear-gradient(180deg, rgba(28, 32, 42, 0.92), rgba(16, 18, 24, 0.95));
+      color: var(--white); cursor: pointer; text-align: left;
+      display: flex; flex-direction: column; gap: 3px;
+      transition: all 0.16s ease;
+    }
+    .maint-btn:hover:not(:disabled) { border-color: var(--red-hi); transform: translateY(-1px); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4); }
+    .maint-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .maint-btn strong { font-size: 12.5px; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .maint-btn span { font-size: 11px; color: var(--text-2); line-height: 1.3; }
+
+    .extra-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+    .extra-row { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; padding: 7px 10px; border-radius: 9px; background: rgba(8, 9, 12, 0.55); font-size: 12px; }
+    .extra-row:hover { background: rgba(255, 255, 255, 0.04); }
+    .extra-path { font-family: var(--mono); font-size: 11px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    @media (max-width: 900px) {
+      .hero-grid, .stats-grid, .maint-grid { grid-template-columns: 1fr; }
+      .topbar { flex-wrap: wrap; }
+      .upd-row { grid-template-columns: 1fr auto; }
+    }
+  </style>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute">
+    <defs>
+      <linearGradient id="gradRed" x1="0%" y1="0%" x2="100%" y2="0%">
+        <stop offset="0%" stop-color="#991b1b" />
+        <stop offset="55%" stop-color="#dc2626" />
+        <stop offset="100%" stop-color="#ef4444" />
+      </linearGradient>
+      <linearGradient id="gradSteel" x1="0%" y1="0%" x2="100%" y2="0%">
+        <stop offset="0%" stop-color="#64748b" />
+        <stop offset="60%" stop-color="#f8fafc" />
+        <stop offset="100%" stop-color="#ef4444" />
+      </linearGradient>
+    </defs>
+  </svg>
+
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <img class="brand-logo" src="/assets/logo.png" alt="BloodWhite" />
+        <div>
+          <div class="brand-name">BLOODWHITE</div>
+          <div class="brand-meta" id="brandMeta">PC Cleaner &amp; App Updater</div>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-btn active" data-view="home" onclick="switchView('home')">Home</button>
+        <button class="nav-btn" data-view="cleaner" onclick="switchView('cleaner')">Junk Files <span class="nav-count" id="navCleanCount">0</span></button>
+        <button class="nav-btn" data-view="memory" onclick="switchView('memory')">Memory <span class="nav-count" id="navMemPct">—</span></button>
+        <button class="nav-btn" data-view="updater" onclick="switchView('updater')">App Updates <span class="nav-count" id="navUpdCount">0</span></button>
+        <button class="nav-btn" data-view="history" onclick="switchView('history')">History <span class="nav-count" id="navLogCount">0</span></button>
+      </nav>
+
+      <div class="top-actions">
+        <button class="icon-pill on" id="btnAudio" onclick="toggleAudio()"><span class="dot"></span>Sound</button>
+        <button class="icon-pill" id="btnPhone" onclick="toggleCompanion()"><span class="dot"></span>Phone</button>
+      </div>
+    </header>
+
+    <div class="ticker" id="ticker">
+      <span class="ticker-pulse"></span>
+      <span class="ticker-msg" id="tickerMsg">Ready — click Scan PC or Check Apps to begin</span>
+      <div class="ticker-bar-wrap"><div class="ticker-bar" id="tickerBar"></div></div>
+      <span class="ticker-pct" id="tickerPct"></span>
+    </div>
+
+    <div class="companion-banner" id="companionBanner">
+      <div>
+        <strong>Phone Remote is ON (same Wi-Fi only)</strong>
+        <div class="companion-url" id="companionUrl">Starting…</div>
+      </div>
+      <div class="pin-chip" id="companionPin">----</div>
+    </div>
+
+    <!-- HOME VIEW: Clear 2-Step CCleaner-style Flows -->
+    <section class="view active" id="view-home">
+      <div class="hero-grid">
+        <!-- Card 1: Clean PC (Step 1 Scan -> Step 2 Clean Now) -->
+        <div class="glass-card hero-card">
+          <span class="step-badge" id="cleanBadge">Step 1 of 2 • Scan first</span>
+          <div class="hero-title">Clean PC</div>
+          <div class="hero-desc" id="cleanDesc">Scan your PC to see how much junk you can safely remove. Browser passwords &amp; logins are never touched.</div>
+
+          <div class="dial-wrap" id="cleanDialWrap">
+            <svg class="dial-svg" viewBox="0 0 220 220">
+              <circle class="dial-track" cx="110" cy="110" r="94" stroke-dasharray="443 591" />
+              <circle class="dial-arc clean" id="cleanArc" cx="110" cy="110" r="94" stroke-dasharray="443 591" stroke-dashoffset="443" />
+              <g id="cleanTicks"></g>
+            </svg>
+            <div class="dial-halo"></div>
+            <button class="start-btn scan" id="btnCleanHero" onclick="handleCleanHero()">
+              <span class="start-top" id="cleanBtnTop">STEP 1</span>
+              <span class="start-main" id="cleanBtnMain">SCAN</span>
+              <span class="start-sub" id="cleanBtnSub">find junk</span>
+            </button>
+          </div>
+
+          <div class="hero-links" id="cleanLinks">
+            <button class="btn" onclick="switchView('cleaner')">Review Junk Files</button>
+          </div>
+        </div>
+
+        <!-- Card 2: Update Apps (Step 1 Check -> Step 2 Update All) -->
+        <div class="glass-card hero-card">
+          <span class="step-badge" id="updBadge">Step 1 of 2 • Check first</span>
+          <div class="hero-title">Update Apps</div>
+          <div class="hero-desc" id="updDesc">Check all installed apps at once, review what has a newer version, and update everything together.</div>
+
+          <div class="dial-wrap" id="updDialWrap">
+            <svg class="dial-svg" viewBox="0 0 220 220">
+              <circle class="dial-track" cx="110" cy="110" r="94" stroke-dasharray="443 591" />
+              <circle class="dial-arc update" id="updArc" cx="110" cy="110" r="94" stroke-dasharray="443 591" stroke-dashoffset="443" />
+              <g id="updTicks"></g>
+            </svg>
+            <div class="dial-halo"></div>
+            <button class="start-btn scan" id="btnUpdHero" onclick="handleUpdHero()">
+              <span class="start-top" id="updBtnTop">STEP 1</span>
+              <span class="start-main" id="updBtnMain">CHECK</span>
+              <span class="start-sub" id="updBtnSub">find updates</span>
+            </button>
+          </div>
+
+          <div class="hero-links" id="updLinks">
+            <button class="btn" onclick="switchView('updater')">See App List</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="stats-grid">
+        <div class="glass-card stat-card" style="cursor:pointer" onclick="switchView('cleaner')">
+          <span class="stat-label">Junk Found</span>
+          <span class="stat-value red" id="statJunk">—</span>
+          <span class="stat-sub" id="statJunkSub">Click Scan PC to check</span>
+        </div>
+        <div class="glass-card stat-card" style="cursor:pointer" onclick="switchView('memory')">
+          <span class="stat-label">Memory Available</span>
+          <span class="stat-value" id="statRam">—</span>
+          <span class="stat-sub" id="statRamSub">Loading RAM status…</span>
+        </div>
+        <div class="glass-card stat-card" style="cursor:pointer" onclick="switchView('updater')">
+          <span class="stat-label">App Updates</span>
+          <span class="stat-value" id="statUpdates">—</span>
+          <span class="stat-sub" id="statUpdatesSub">Click Check Apps to check</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- JUNK FILES VIEW -->
+    <section class="view" id="view-cleaner">
+      <div class="glass-card toolbar">
+        <div class="toolbar-group">
+          <button class="btn" onclick="startScan()">Scan Again</button>
+          <button class="btn" onclick="selectSafe()">Pick Safe Items</button>
+          <button class="btn" onclick="clearSelection()">Uncheck All</button>
+          <label class="switch-label"><input type="checkbox" id="previewOnlyToggle" onchange="syncPreview(this.checked)" />Preview only (don't delete)</label>
+        </div>
+        <button class="btn btn-red" id="btnCleanList" onclick="runClean()">Clean Selected</button>
+      </div>
+      <div class="cat-list" id="catList">
+        <div class="glass-card empty">
+          <strong>Not scanned yet</strong>
+          <span>Click <b>Scan Again</b> to find leftover junk files on your PC.</span>
+        </div>
+      </div>
+
+      <div class="section-title">Extra Disk Tools</div>
+      <div class="glass-card extra-card" id="dockerCard">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div>
+            <strong>Docker Leftovers</strong>
+            <div class="cat-sub" id="dockerSub">Checking if Docker is installed…</div>
+          </div>
+          <span class="tag tag-muted" id="dockerBadge">checking</span>
+        </div>
+      </div>
+
+      <div class="glass-card extra-card">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div>
+            <strong>Broken App Shortcuts</strong>
+            <div class="cat-sub">Shortcuts pointing to apps you already uninstalled (moved to Trash safely).</div>
+          </div>
+          <span class="cat-size" id="brokenCount">—</span>
+        </div>
+        <div id="brokenList"></div>
+      </div>
+
+      <div class="glass-card extra-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+          <div>
+            <strong>Large Files (Review Only)</strong>
+            <div class="cat-sub">Big files in your personal folders. Nothing is ever deleted automatically — move to Trash one by one.</div>
+          </div>
+          <div class="toolbar-group" id="largeThresholdBtns">
+            <button class="icon-pill" data-mb="250" onclick="loadExtras(250)">250 MB+</button>
+            <button class="icon-pill on" data-mb="500" onclick="loadExtras(500)">500 MB+</button>
+            <button class="icon-pill" data-mb="1024" onclick="loadExtras(1024)">1 GB+</button>
+            <button class="icon-pill" data-mb="5120" onclick="loadExtras(5120)">5 GB+</button>
+          </div>
+        </div>
+        <div id="largeList"></div>
+      </div>
+
+      <div class="section-title">Quick Maintenance</div>
+      <div class="maint-grid" id="maintGrid"></div>
+    </section>
+
+    <!-- MEMORY VIEW -->
+    <section class="view" id="view-memory">
+      <div class="glass-card toolbar">
+        <div class="toolbar-group">
+          <button class="btn" onclick="loadMemory()">Refresh Memory</button>
+          <label class="switch-label"><input type="checkbox" id="autoMemToggle" onchange="toggleAutoMem(this.checked)" />Auto-refresh (4s)</label>
+        </div>
+        <span class="cat-size" id="memAvailHeader">— available</span>
+      </div>
+
+      <div class="glass-card mem-card">
+        <div>
+          <div class="mem-bar-head"><strong>RAM</strong><span id="ramText">—</span></div>
+          <div class="mem-bar-track" style="margin-top:6px">
+            <div class="mem-bar-used" id="ramUsedBar" style="width:0%"></div>
+            <div class="mem-bar-cache" id="ramCacheBar" style="width:0%"></div>
+          </div>
+        </div>
+        <div>
+          <div class="mem-bar-head"><strong>Swap</strong><span id="swapText">—</span></div>
+          <div class="mem-bar-track" style="margin-top:6px">
+            <div class="mem-bar-used" id="swapUsedBar" style="width:0%"></div>
+          </div>
+        </div>
+        <div class="mem-note">File cache is not wasted memory — your PC gives it back instantly when an app needs it. To free real RAM, close apps you aren't using.</div>
+      </div>
+
+      <div class="section-title">Running Applications</div>
+      <div class="cat-list" id="appList"></div>
+
+      <div class="section-title">Stuck Processes</div>
+      <div class="cat-list" id="zombieList"></div>
+    </section>
+
+    <!-- APP UPDATES VIEW -->
+    <section class="view" id="view-updater">
+      <div class="glass-card toolbar">
+        <div class="toolbar-group">
+          <button class="btn" onclick="checkUpdates()" id="btnCheckApps">Check for Updates</button>
+        </div>
+        <button class="btn btn-red" onclick="runUpdateAll()" id="btnUpdateAll" disabled>Update All Apps</button>
+      </div>
+      <div class="notice-box" id="updNotice" style="display:none">
+        When you click <b>Update All Apps</b>, your PC will ask for your password once so it can update all system apps together.
+      </div>
+      <div class="toolbar-group" id="sourceFilters"></div>
+      <div class="update-list" id="updateList">
+        <div class="glass-card empty">
+          <strong>No check run yet</strong>
+          <span>Click <b>Check for Updates</b> to see which apps have newer versions.</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- HISTORY VIEW -->
+    <section class="view" id="view-history">
+      <div class="glass-card toolbar">
+        <div class="toolbar-group" id="logFilters">
+          <button class="icon-pill on" data-filter="all" onclick="setLogFilter('all')">All</button>
+          <button class="icon-pill" data-filter="removed" onclick="setLogFilter('removed')">Cleaned</button>
+          <button class="icon-pill" data-filter="safe" onclick="setLogFilter('safe')">Kept Safe</button>
+          <button class="icon-pill" data-filter="update" onclick="setLogFilter('update')">Updates</button>
+          <button class="icon-pill" data-filter="error" onclick="setLogFilter('error')">Issues</button>
+        </div>
+        <div class="toolbar-group">
+          <input class="search-input" id="logSearch" placeholder="Search file or app…" oninput="renderLogs()" />
+          <button class="btn" onclick="copyLogs()">Copy</button>
+          <button class="btn" onclick="clearLogs()">Clear</button>
+        </div>
+      </div>
+      <div class="log-box" id="logBox"></div>
+    </section>
+  </div>
+
+  <script>
+    const state = {
+      cleanStep: 'idle',    // 'idle' | 'scanning' | 'ready' | 'cleaning' | 'done'
+      updateStep: 'idle',   // 'idle' | 'checking' | 'ready' | 'updating' | 'done'
+      categories: [],
+      inspected: {},
+      expandedCat: null,
+      updates: [],
+      sourceFilter: 'all',
+      logs: [],
+      logFilter: 'all',
+      audioOn: localStorage.getItem('bw_audio') !== '0',
+      previewOnly: false,   // Real cleaning by default — never silently stuck in dry-run!
+      companionOn: false,
+      busy: false,
+    };
+
+    const ARC_LEN = 443;
+
+    function buildTicks(groupId) {
+      const g = document.getElementById(groupId);
+      for (let i = 0; i < 25; i++) {
+        const rad = ((i / 24) * 270 * Math.PI) / 180;
+        const r1 = i % 4 === 0 ? 79 : 82;
+        const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        line.setAttribute('x1', (110 + r1 * Math.cos(rad)).toFixed(1));
+        line.setAttribute('y1', (110 + r1 * Math.sin(rad)).toFixed(1));
+        line.setAttribute('x2', (110 + 86 * Math.cos(rad)).toFixed(1));
+        line.setAttribute('y2', (110 + 86 * Math.sin(rad)).toFixed(1));
+        line.setAttribute('stroke', i >= 19 ? '#ef4444' : 'rgba(255,255,255,0.28)');
+        line.setAttribute('stroke-width', i % 4 === 0 ? '2.2' : '1.2');
+        line.setAttribute('stroke-linecap', 'round');
+        g.appendChild(line);
+      }
+    }
+    buildTicks('cleanTicks');
+    buildTicks('updTicks');
+
+    document.addEventListener('pointermove', (e) => {
+      for (const card of document.querySelectorAll('.glass-card')) {
+        const r = card.getBoundingClientRect();
+        card.style.setProperty('--mx', `${e.clientX - r.left}px`);
+        card.style.setProperty('--my', `${e.clientY - r.top}px`);
+      }
+    });
+
+    function playSound(kind) {
+      if (!state.audioOn) return;
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const now = ctx.currentTime;
+        if (kind === 'click') {
+          const osc = ctx.createOscillator(), g = ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(520, now);
+          osc.frequency.exponentialRampToValueAtTime(180, now + 0.035);
+          g.gain.setValueAtTime(0.035, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+          osc.connect(g); g.connect(ctx.destination);
+          osc.start(); osc.stop(now + 0.045);
+          return;
+        }
+        const o1 = ctx.createOscillator(), o2 = ctx.createOscillator();
+        const f = ctx.createBiquadFilter(), g = ctx.createGain();
+        o1.type = 'sawtooth'; o2.type = 'triangle';
+        o1.frequency.setValueAtTime(70, now); o1.frequency.exponentialRampToValueAtTime(220, now + 0.25); o1.frequency.exponentialRampToValueAtTime(120, now + 0.62);
+        o2.frequency.setValueAtTime(140, now); o2.frequency.exponentialRampToValueAtTime(440, now + 0.25); o2.frequency.exponentialRampToValueAtTime(240, now + 0.62);
+        f.type = 'lowpass'; f.frequency.setValueAtTime(740, now);
+        g.gain.setValueAtTime(0.001, now); g.gain.linearRampToValueAtTime(0.1, now + 0.05); g.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+        o1.connect(f); o2.connect(f); f.connect(g); g.connect(ctx.destination);
+        o1.start(now); o2.start(now); o1.stop(now + 0.68); o2.stop(now + 0.68);
+      } catch (_) {}
+    }
+
+    function toggleAudio() {
+      state.audioOn = !state.audioOn;
+      localStorage.setItem('bw_audio', state.audioOn ? '1' : '0');
+      const btn = document.getElementById('btnAudio');
+      btn.classList.toggle('on', state.audioOn);
+      btn.innerHTML = `<span class="dot"></span>${state.audioOn ? 'Sound' : 'Muted'}`;
+      playSound('click');
+    }
+
+    function syncPreview(val) {
+      state.previewOnly = val;
+      updateCleanHeroUI();
+      playSound('click');
+    }
+
+    function switchView(name) {
+      document.querySelectorAll('.view').forEach((v) => v.classList.remove('active'));
+      document.getElementById(`view-${name}`).classList.add('active');
+      document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
+      if (name === 'memory') loadMemory();
+      if (name === 'cleaner' && !state.extrasLoaded) loadExtras(state.largeMinMb || 500);
+      playSound('click');
+    }
+
+    function setArc(kind, pct, mode = null) {
+      const arc = document.getElementById(kind === 'clean' ? 'cleanArc' : 'updArc');
+      arc.style.strokeDashoffset = String(ARC_LEN * (1 - Math.max(0, Math.min(100, pct)) / 100));
+      if (mode) arc.className = `dial-arc ${mode}`;
+    }
+
+    function setTicker(msg, pct = null, mode = 'idle') {
+      const t = document.getElementById('ticker');
+      t.className = `ticker ${mode}`;
+      document.getElementById('tickerMsg').textContent = msg;
+      if (pct !== null) {
+        const p = Math.max(0, Math.min(100, Math.round(pct)));
+        document.getElementById('tickerBar').style.width = `${p}%`;
+        document.getElementById('tickerPct').textContent = p > 0 ? `${p}%` : '';
+      }
+    }
+
+    function fmtBytes(b) {
+      if (!b) return '0 B';
+      const gb = 1024 ** 3, mb = 1024 ** 2, kb = 1024;
+      if (b >= gb) return `${(b / gb).toFixed(1)} GB`;
+      if (b >= mb) return `${(b / mb).toFixed(1)} MB`;
+      if (b >= kb) return `${Math.round(b / kb)} KB`;
+      return `${b} B`;
+    }
+
+    function sourceLabel(src) {
+      return src === 'pacman' ? 'System App' : src === 'aur' ? 'Community (AUR)' : src === 'flatpak' ? 'Flatpak' : src;
+    }
+
+    function statusLabel(st) {
+      return ({
+        safe: 'Safe to clean',
+        protected: 'Kept safe',
+        runtime: 'In use',
+        other_category: 'Other section',
+        locked: 'Needs password',
+        in_use: 'Busy / skipped',
+      })[st] || st;
+    }
+
+    function addLog(tag, msg, size = '') {
+      const ts = new Date().toTimeString().slice(0, 8);
+      state.logs.unshift({ ts, tag, msg, size });
+      if (state.logs.length > 600) state.logs.pop();
+      document.getElementById('navLogCount').textContent = String(state.logs.length);
+      renderLogs();
+    }
+
+    function setLogFilter(f) {
+      state.logFilter = f;
+      document.querySelectorAll('#logFilters .icon-pill').forEach((b) => b.classList.toggle('on', b.dataset.filter === f));
+      renderLogs();
+    }
+
+    function renderLogs() {
+      const box = document.getElementById('logBox');
+      const q = (document.getElementById('logSearch').value || '').toLowerCase();
+      const rows = state.logs.filter((l) => {
+        if (state.logFilter === 'removed' && !['CLEANED', 'PREVIEW'].includes(l.tag)) return false;
+        if (state.logFilter === 'safe' && !['KEPT SAFE', 'IN USE', 'PASSWORD'].includes(l.tag)) return false;
+        if (state.logFilter === 'update' && !['UPDATED', 'FOUND', 'UPDATE'].includes(l.tag)) return false;
+        if (state.logFilter === 'error' && !['ISSUE', 'BUSY'].includes(l.tag)) return false;
+        if (q && !l.msg.toLowerCase().includes(q) && !l.tag.toLowerCase().includes(q)) return false;
+        return true;
+      });
+      if (!rows.length) {
+        box.innerHTML = `<div class="empty"><strong>No activity yet</strong><span>Everything BloodWhite checks, cleans, or updates appears here.</span></div>`;
+        return;
+      }
+      box.innerHTML = rows.slice(0, 200).map((l) => {
+        const cls = l.tag === 'CLEANED' || l.tag === 'UPDATED' ? 'tag-safe'
+          : l.tag === 'KEPT SAFE' || l.tag === 'ISSUE' ? 'tag-prot'
+          : l.tag === 'PREVIEW' || l.tag === 'BUSY' ? 'tag-warn'
+          : l.tag === 'FOUND' || l.tag === 'UPDATE' ? 'tag-src'
+          : 'tag-muted';
+        return `<div class="log-entry">
+          <span class="log-ts">${l.ts}</span>
+          <span class="tag ${cls}" style="text-align:center">${l.tag}</span>
+          <span class="log-msg" title="${l.msg.replace(/"/g, '&quot;')}">${l.msg}</span>
+          <span class="log-size">${l.size || ''}</span>
+        </div>`;
+      }).join('');
+    }
+
+    function copyLogs() {
+      navigator.clipboard.writeText(state.logs.map((l) => `[${l.ts}] [${l.tag}] ${l.msg} ${l.size}`).join('\n'));
+      setTicker('History copied to clipboard', 100, 'idle');
+    }
+    function clearLogs() {
+      state.logs = [];
+      document.getElementById('navLogCount').textContent = '0';
+      renderLogs();
+    }
+
+    async function streamSSE(url, options, onEvent) {
+      const res = await fetch(url, options);
+      if (!res.ok) throw new Error(`Request failed (${res.status})`);
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const parts = buf.split('\n\n');
+        buf = parts.pop() || '';
+        for (const chunk of parts) {
+          for (const line of chunk.split('\n')) {
+            if (line.startsWith('data:')) {
+              const raw = line.slice(5).trim();
+              if (raw) { try { onEvent(JSON.parse(raw)); } catch (_) {} }
+            }
+          }
+        }
+      }
+    }
+
+    function selectedCleanable() {
+      return state.categories.filter((c) => c.enabled && !c.locked);
+    }
+
+    function updateCleanHeroUI() {
+      const btn = document.getElementById('btnCleanHero');
+      const badge = document.getElementById('cleanBadge');
+      const desc = document.getElementById('cleanDesc');
+      const top = document.getElementById('cleanBtnTop');
+      const main = document.getElementById('cleanBtnMain');
+      const sub = document.getElementById('cleanBtnSub');
+      const links = document.getElementById('cleanLinks');
+      const listBtn = document.getElementById('btnCleanList');
+      const sel = selectedCleanable();
+      const selBytes = sel.reduce((a, b) => a + (b.bytes || 0), 0);
+
+      document.getElementById('navCleanCount').textContent = String(sel.length);
+      document.getElementById('cleanDialWrap').classList.toggle('running', state.cleanStep === 'scanning' || state.cleanStep === 'cleaning');
+
+      if (state.cleanStep === 'idle') {
+        btn.className = 'start-btn scan'; btn.disabled = state.busy;
+        badge.className = 'step-badge'; badge.textContent = 'Step 1 of 2 • Scan first';
+        top.textContent = 'STEP 1'; main.textContent = 'SCAN'; sub.textContent = 'find junk';
+        desc.textContent = 'Check your PC for leftover junk files. Browser passwords and logins are never touched.';
+        links.innerHTML = `<button class="btn" onclick="switchView('cleaner')">Review Junk Files</button>`;
+        listBtn.textContent = state.previewOnly ? 'Preview Selected' : 'Clean Selected';
+      } else if (state.cleanStep === 'scanning') {
+        btn.className = 'start-btn scan'; btn.disabled = true;
+        badge.className = 'step-badge ready'; badge.textContent = 'Scanning your PC…';
+        top.textContent = 'SCANNING'; main.textContent = 'WAIT'; sub.textContent = 'checking files';
+      } else if (state.cleanStep === 'ready') {
+        btn.className = 'start-btn action'; btn.disabled = state.busy || sel.length === 0;
+        badge.className = 'step-badge ready'; badge.textContent = `Step 2 of 2 • ${fmtBytes(selBytes)} ready`;
+        top.textContent = 'STEP 2';
+        main.textContent = state.previewOnly ? 'PREVIEW' : 'CLEAN';
+        sub.textContent = sel.length ? fmtBytes(selBytes) : 'pick items';
+        desc.textContent = sel.length
+          ? `Found ${fmtBytes(selBytes)} of safe junk to remove across ${sel.length} selected section${sel.length === 1 ? '' : 's'}.`
+          : 'No safe junk sections selected. Click Review Junk Files to choose what to clean.';
+        links.innerHTML = `<button class="btn" onclick="startScan()">Scan Again</button><button class="btn" onclick="switchView('cleaner')">Review Junk Files</button>`;
+        listBtn.textContent = state.previewOnly ? `Preview (${fmtBytes(selBytes)})` : `Clean (${fmtBytes(selBytes)})`;
+      } else if (state.cleanStep === 'cleaning') {
+        btn.className = 'start-btn action'; btn.disabled = true;
+        badge.className = 'step-badge ready'; badge.textContent = state.previewOnly ? 'Previewing…' : 'Cleaning your PC…';
+        top.textContent = 'WORKING'; main.textContent = 'BUSY'; sub.textContent = 'removing junk';
+      } else if (state.cleanStep === 'done') {
+        btn.className = 'start-btn done'; btn.disabled = state.busy;
+        badge.className = 'step-badge done'; badge.textContent = 'All clean!';
+        top.textContent = 'DONE'; main.textContent = 'AGAIN'; sub.textContent = 'all clean';
+        links.innerHTML = `<button class="btn" onclick="switchView('history')">See What Was Cleaned</button>`;
+      }
+    }
+
+    function updateUpdHeroUI() {
+      const btn = document.getElementById('btnUpdHero');
+      const badge = document.getElementById('updBadge');
+      const desc = document.getElementById('updDesc');
+      const top = document.getElementById('updBtnTop');
+      const main = document.getElementById('updBtnMain');
+      const sub = document.getElementById('updBtnSub');
+      const links = document.getElementById('updLinks');
+      const n = state.updates.length;
+
+      document.getElementById('navUpdCount').textContent = String(n);
+      document.getElementById('updDialWrap').classList.toggle('running', state.updateStep === 'checking' || state.updateStep === 'updating');
+      document.getElementById('btnUpdateAll').disabled = state.busy || n === 0;
+      document.getElementById('btnUpdateAll').textContent = n ? `Update All (${n})` : 'Update All Apps';
+      document.getElementById('updNotice').style.display = state.updates.some((u) => u.requires_elevation) ? 'block' : 'none';
+
+      if (state.updateStep === 'idle') {
+        btn.className = 'start-btn scan'; btn.disabled = state.busy;
+        badge.className = 'step-badge'; badge.textContent = 'Step 1 of 2 • Check first';
+        top.textContent = 'STEP 1'; main.textContent = 'CHECK'; sub.textContent = 'find updates';
+        desc.textContent = 'Find apps that have newer versions, then update all of them with one click.';
+        links.innerHTML = `<button class="btn" onclick="switchView('updater')">See App List</button>`;
+      } else if (state.updateStep === 'checking') {
+        btn.className = 'start-btn scan'; btn.disabled = true;
+        badge.className = 'step-badge ready'; badge.textContent = 'Checking apps…';
+        top.textContent = 'CHECKING'; main.textContent = 'WAIT'; sub.textContent = 'looking online';
+      } else if (state.updateStep === 'ready') {
+        btn.className = n ? 'start-btn action' : 'start-btn done';
+        btn.disabled = state.busy;
+        badge.className = n ? 'step-badge ready' : 'step-badge done';
+        badge.textContent = n ? `Step 2 of 2 • ${n} update${n === 1 ? '' : 's'} ready` : 'All apps up to date!';
+        top.textContent = n ? 'STEP 2' : 'DONE';
+        main.textContent = n ? 'UPDATE' : 'AGAIN';
+        sub.textContent = n ? `${n} app${n === 1 ? '' : 's'}` : 'all current';
+        desc.textContent = n
+          ? `${n} app${n === 1 ? ' has' : 's have'} a newer version ready. Click Update to install them together.`
+          : 'Every installed app is already on the latest version.';
+        links.innerHTML = n
+          ? `<button class="btn" onclick="switchView('updater')">See All ${n} Apps</button><button class="btn" onclick="checkUpdates()">Check Again</button>`
+          : `<button class="btn" onclick="switchView('updater')">See App List</button>`;
+      } else if (state.updateStep === 'updating') {
+        btn.className = 'start-btn action'; btn.disabled = true;
+        badge.className = 'step-badge ready'; badge.textContent = 'Updating apps…';
+        top.textContent = 'WORKING'; main.textContent = 'SYNC'; sub.textContent = 'please wait';
+      } else if (state.updateStep === 'done') {
+        btn.className = 'start-btn done'; btn.disabled = state.busy;
+        badge.className = 'step-badge done'; badge.textContent = 'Updates complete!';
+        top.textContent = 'DONE'; main.textContent = 'AGAIN'; sub.textContent = 'check again';
+        links.innerHTML = `<button class="btn" onclick="switchView('history')">See Update Log</button>`;
+      }
+    }
+
+    function handleCleanHero() {
+      if (state.busy) return;
+      if (state.cleanStep === 'ready') runClean();
+      else startScan();
+    }
+
+    function handleUpdHero() {
+      if (state.busy) return;
+      if (state.updateStep === 'ready' && state.updates.length > 0) runUpdateAll();
+      else checkUpdates();
+    }
+
+    function renderCategories() {
+      const list = document.getElementById('catList');
+      if (!state.categories.length) return;
+      const maxB = Math.max(1, ...state.categories.map((c) => c.bytes || 0));
+      list.innerHTML = state.categories.map((c) => {
+        const pct = Math.min(100, ((c.bytes || 0) / maxB) * 100);
+        const expanded = state.expandedCat === c.id;
+        const items = state.inspected[c.id] || [];
+        const itemsHtml = expanded
+          ? (items.length
+              ? items.map((it) => {
+                  const tagCls = it.status === 'protected' ? 'tag-prot'
+                    : it.status === 'runtime' ? 'tag-muted'
+                    : it.status === 'other_category' ? 'tag-src'
+                    : it.status === 'locked' ? 'tag-lock' : 'tag-safe';
+                  return `<div class="inspect-row">
+                    <span class="inspect-path" title="${it.path}">${it.path}</span>
+                    <span class="tag ${tagCls}">${statusLabel(it.status)}</span>
+                    <span class="inspect-size">${it.size}</span>
+                  </div>`;
+                }).join('')
+              : `<div class="inspect-row"><span class="inspect-path">Nothing here (or needs admin password to view)</span><span></span><span>—</span></div>`)
+          : '';
+        return `<div class="cat-card ${expanded ? 'expanded' : ''}">
+          <div class="cat-header" onclick="toggleInspect('${c.id}')">
+            <input class="chk" type="checkbox" ${c.enabled ? 'checked' : ''} ${c.locked ? 'disabled title="Needs admin password"' : ''} onclick="event.stopPropagation(); toggleCategory('${c.id}', this.checked)" />
+            <div class="cat-body">
+              <div class="cat-title-row">
+                <span class="cat-title">${c.title}</span>
+                ${c.locked ? '<span class="tag tag-lock">Needs Password</span>' : ''}
+                ${c.check_first ? '<span class="tag tag-warn">Review first</span>' : ''}
+                ${c.protected_count ? `<span class="tag tag-prot">${c.protected_count} kept safe</span>` : ''}
+              </div>
+              <div class="cat-sub">${c.subtitle}</div>
+              <div class="cat-progress"><div style="width:${pct}%"></div></div>
+            </div>
+            <div class="cat-right">
+              <span class="cat-size">${fmtBytes(c.bytes)}</span>
+              <span class="cat-chevron">▼</span>
+            </div>
+          </div>
+          <div class="inspector">${itemsHtml}</div>
+        </div>`;
+      }).join('');
+      updateCleanHeroUI();
+    }
+
+    function toggleCategory(id, checked) {
+      const cat = state.categories.find((c) => c.id === id);
+      if (cat) cat.enabled = checked;
+      updateCleanHeroUI();
+      playSound('click');
+    }
+
+    async function toggleInspect(id) {
+      if (state.expandedCat === id) { state.expandedCat = null; renderCategories(); return; }
+      state.expandedCat = id; renderCategories();
+      if (!state.inspected[id]) {
+        setTicker('Loading file list…', null, 'busy');
+        try {
+          const data = await (await fetch(`/api/inspect?id=${encodeURIComponent(id)}`)).json();
+          state.inspected[id] = (data.items || []).sort((a, b) => b.bytes - a.bytes);
+          setTicker(`Showing ${state.inspected[id].length} items in ${data.title}`, null, 'idle');
+        } catch (e) { addLog('ISSUE', `Could not list files: ${e}`); }
+        renderCategories();
+      }
+    }
+
+    function selectSafe() {
+      for (const c of state.categories) c.enabled = !c.locked && !c.check_first;
+      renderCategories();
+      playSound('click');
+    }
+    function clearSelection() {
+      for (const c of state.categories) c.enabled = false;
+      renderCategories();
+      playSound('click');
+    }
+
+    async function startScan() {
+      if (state.busy) return;
+      playSound('click');
+      state.busy = true;
+      state.cleanStep = 'scanning';
+      state.categories = [];
+      state.inspected = {};
+      updateCleanHeroUI();
+      updateUpdHeroUI();
+      setArc('clean', 12, 'clean');
+      setTicker('Scanning your PC for junk files…', 4, 'busy');
+      try {
+        await streamSSE('/api/stream/scan', { method: 'GET' }, (ev) => {
+          if (ev.event === 'category_start') {
+            const pct = ((ev.index + 0.3) / ev.total) * 100;
+            setArc('clean', Math.min(92, pct), 'clean');
+            setTicker(`Checking ${ev.title} (${ev.index + 1} of ${ev.total})…`, pct, 'busy');
+          } else if (ev.event === 'item') {
+            setTicker(`Checking ${ev.name} (${ev.size})`, null, 'busy');
+            if (ev.status === 'protected') addLog('KEPT SAFE', ev.path, ev.size);
+          } else if (ev.event === 'category_done') {
+            state.categories.push(ev);
+            renderCategories();
+            const pct = ((ev.index + 1) / ev.total) * 100;
+            setArc('clean', pct, 'clean');
+          } else if (ev.event === 'scan_summary') {
+            document.getElementById('brandMeta').textContent = `${ev.os} • Blood Engine v0.3.0`;
+            document.getElementById('statJunk').textContent = fmtBytes(ev.safe_bytes);
+            document.getElementById('statJunkSub').textContent = `${ev.total_items} items found • ${ev.protected_count} kept safe`;
+            setTicker(`Scan finished — found ${fmtBytes(ev.safe_bytes)} safe to clean`, 100, 'idle');
+            addLog('FOUND', `Scan found ${fmtBytes(ev.safe_bytes)} safe junk (${ev.protected_count} items kept safe)`, fmtBytes(ev.safe_bytes));
+            state.cleanStep = 'ready';
+            setArc('clean', ev.safe_bytes > 0 ? 74 : 100, ev.safe_bytes > 0 ? 'clean' : 'done');
+          }
+        });
+      } catch (e) {
+        addLog('ISSUE', `Scan failed: ${e}`);
+        setTicker(`Scan problem: ${e}`, 0, 'error');
+        state.cleanStep = 'idle';
+      } finally {
+        state.busy = false;
+        updateCleanHeroUI();
+        updateUpdHeroUI();
+      }
+    }
+
+    async function runClean() {
+      if (state.busy) return;
+      const sel = selectedCleanable();
+      if (!sel.length) {
+        setTicker('Select at least one junk section first', 0, 'error');
+        switchView('cleaner');
+        return;
+      }
+      playSound('ignite');
+      state.busy = true;
+      state.cleanStep = 'cleaning';
+      updateCleanHeroUI();
+      updateUpdHeroUI();
+      setArc('clean', 88, 'clean');
+      setTicker(state.previewOnly ? 'Previewing what would be removed…' : 'Cleaning selected junk files…', 10, 'busy');
+      try {
+        await streamSSE('/api/stream/clean', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ categories: sel.map((c) => c.id), dry_run: state.previewOnly }),
+        }, (ev) => {
+          if (ev.event === 'category_start') {
+            setTicker(`Cleaning ${ev.title}…`, ((ev.index + 0.5) / ev.total) * 100, 'busy');
+          } else if (ev.event === 'clean_item') {
+            if (ev.status === 'removed') addLog('CLEANED', ev.path, ev.size);
+            else if (ev.status === 'would_remove') addLog('PREVIEW', ev.path, ev.size);
+            else if (ev.status === 'protected') addLog('KEPT SAFE', ev.path, 'safe');
+            else if (ev.status === 'in_use') addLog('BUSY', ev.path, 'skipped');
+            setTicker(`${ev.status === 'removed' ? 'Cleaned' : 'Checking'} ${ev.path}`, null, 'busy');
+          } else if (ev.event === 'clean_summary') {
+            const verb = ev.dry_run ? 'Preview: would free' : 'All clean! Freed';
+            const msg = `${verb} ${ev.freed} (${ev.files_removed} items removed, ${ev.protected} kept safe${ev.skipped_error ? `, ${ev.skipped_error} busy skipped` : ''})`;
+            setTicker(msg, 100, 'idle');
+            document.getElementById('cleanDesc').textContent = msg;
+            document.getElementById('statJunk').textContent = ev.dry_run ? fmtBytes(ev.freed_bytes) : '0 B';
+            document.getElementById('statJunkSub').textContent = ev.dry_run ? 'Preview only — nothing deleted' : `Cleaned ${ev.files_removed} items`;
+            setArc('clean', 100, 'done');
+            addLog(ev.dry_run ? 'PREVIEW' : 'CLEANED', msg, ev.freed);
+            state.cleanStep = ev.dry_run ? 'ready' : 'done';
+          }
+        });
+      } catch (e) {
+        addLog('ISSUE', `Clean problem: ${e}`);
+        setTicker(`Clean problem: ${e}`, 0, 'error');
+        state.cleanStep = 'ready';
+      } finally {
+        state.busy = false;
+        updateCleanHeroUI();
+        updateUpdHeroUI();
+      }
+    }
+
+    function renderUpdates() {
+      const list = document.getElementById('updateList');
+      const filterBar = document.getElementById('sourceFilters');
+      const sources = ['all', ...new Set(state.updates.map((u) => u.source))];
+      filterBar.innerHTML = sources.length > 1
+        ? sources.map((s) => {
+            const cnt = s === 'all' ? state.updates.length : state.updates.filter((u) => u.source === s).length;
+            const lbl = s === 'all' ? 'All Apps' : sourceLabel(s);
+            return `<button class="icon-pill ${state.sourceFilter === s ? 'on' : ''}" onclick="state.sourceFilter='${s}'; renderUpdates()">${lbl} (${cnt})</button>`;
+          }).join('')
+        : '';
+
+      const rows = state.updates.filter((u) => state.sourceFilter === 'all' || u.source === state.sourceFilter);
+      if (!rows.length) {
+        list.innerHTML = `<div class="glass-card empty"><strong>All apps are up to date</strong><span>No newer versions were found.</span></div>`;
+        return;
+      }
+      list.innerHTML = rows.map((u) => `<div class="upd-row">
+        <div class="upd-name">${u.name}</div>
+        <div class="upd-ver">${u.current}<span class="arrow">→</span><span class="new">${u.target}</span></div>
+        <span class="tag tag-src">${sourceLabel(u.source)}</span>
+        ${u.requires_elevation ? '<span class="tag tag-lock">Admin Password</span>' : '<span class="tag tag-safe">No Password</span>'}
+      </div>`).join('');
+    }
+
+    async function checkUpdates() {
+      if (state.busy) return;
+      playSound('click');
+      state.busy = true;
+      state.updateStep = 'checking';
+      state.updates = [];
+      state.sourceFilter = 'all';
+      updateCleanHeroUI();
+      updateUpdHeroUI();
+      setArc('update', 18, 'update');
+      setTicker('Checking your apps for updates…', 10, 'busy');
+      try {
+        await streamSSE('/api/stream/check-updates', { method: 'GET' }, (ev) => {
+          if (ev.event === 'checker_start') {
+            setTicker(`Checking ${ev.label}…`, 40, 'busy');
+          } else if (ev.event === 'update_found') {
+            state.updates.push(ev);
+            addLog('FOUND', `${ev.name}: ${ev.current} → ${ev.target} (${sourceLabel(ev.source)})`);
+            renderUpdates();
+            document.getElementById('statUpdates').textContent = String(state.updates.length);
+            setTicker(`Found update for ${ev.name} (${ev.target})`, 70, 'busy');
+          } else if (ev.event === 'check_summary') {
+            const n = ev.count;
+            document.getElementById('statUpdates').textContent = String(n);
+            document.getElementById('statUpdatesSub').textContent = n ? 'Ready to update all' : 'All apps up to date';
+            setTicker(n ? `Found ${n} app update${n === 1 ? '' : 's'} — click Update All` : 'All apps are up to date!', 100, 'idle');
+            setArc('update', n ? 70 : 100, n ? 'update' : 'done');
+            renderUpdates();
+            state.updateStep = 'ready';
+          }
+        });
+      } catch (e) {
+        addLog('ISSUE', `Update check failed: ${e}`);
+        setTicker(`Check problem: ${e}`, 0, 'error');
+        state.updateStep = 'idle';
+      } finally {
+        state.busy = false;
+        updateCleanHeroUI();
+        updateUpdHeroUI();
+      }
+    }
+
+    async function runUpdateAll() {
+      if (state.busy || !state.updates.length) return;
+      const sources = state.sourceFilter === 'all'
+        ? [...new Set(state.updates.map((u) => u.source))]
+        : [state.sourceFilter];
+      playSound('ignite');
+      state.busy = true;
+      state.updateStep = 'updating';
+      updateCleanHeroUI();
+      updateUpdHeroUI();
+      setArc('update', 86, 'update');
+      setTicker('Updating all apps — enter your password if your PC asks…', 15, 'busy');
+      let failed = 0, succeeded = 0;
+      try {
+        await streamSSE('/api/stream/update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sources, elevate: true, dry_run: false }),
+        }, (ev) => {
+          if (ev.event === 'update_start') {
+            setTicker(`${ev.label}…`, ((ev.index + 0.3) / ev.total) * 100, 'busy');
+          } else if (ev.event === 'update_log') {
+            addLog('UPDATE', ev.line);
+            setTicker(ev.line, null, 'busy');
+          } else if (ev.event === 'update_done') {
+            addLog(ev.ok ? 'UPDATED' : 'ISSUE', `${sourceLabel(ev.source)}: ${ev.message}`);
+          } else if (ev.event === 'update_summary') {
+            succeeded = ev.steps_succeeded;
+            failed = ev.steps_failed || 0;
+          }
+        });
+        if (failed > 0 && succeeded === 0) {
+          setTicker('Update cancelled or failed — check History for details', 0, 'error');
+          document.getElementById('updDesc').textContent = 'Updates were cancelled or needed attention. Open History to see what happened.';
+          setArc('update', 20, 'update');
+          state.updateStep = 'ready';
+        } else {
+          setTicker(`Finished updating! (${succeeded} succeeded${failed ? `, ${failed} had issues` : ''})`, 100, 'idle');
+          document.getElementById('updDesc').textContent = failed
+            ? `Updated ${succeeded} source(s), with ${failed} issue(s). Check History for details.`
+            : 'All selected apps finished updating cleanly.';
+          document.getElementById('statUpdates').textContent = failed ? String(state.updates.length) : '0';
+          document.getElementById('statUpdatesSub').textContent = failed ? 'Some updates need attention' : 'All up to date';
+          setArc('update', 100, 'done');
+          if (!failed) { state.updates = []; renderUpdates(); }
+          state.updateStep = 'done';
+        }
+      } catch (e) {
+        addLog('ISSUE', `Update failed: ${e}`);
+        setTicker(`Update problem: ${e}`, 0, 'error');
+        state.updateStep = 'ready';
+      } finally {
+        state.busy = false;
+        updateCleanHeroUI();
+        updateUpdHeroUI();
+      }
+    }
+
+    async function toggleCompanion() {
+      playSound('click');
+      try {
+        const info = await (await fetch('/api/companion/toggle', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enable: !state.companionOn }),
+        })).json();
+        state.companionOn = info.enabled;
+        document.getElementById('btnPhone').classList.toggle('on', info.enabled);
+        document.getElementById('companionBanner').classList.toggle('open', info.enabled);
+        if (info.enabled) {
+          document.getElementById('companionUrl').textContent = `Open on your phone (same Wi-Fi): ${info.url}`;
+          document.getElementById('companionPin').textContent = info.pin;
+          addLog('UPDATE', `Phone remote opened at ${info.url} (PIN ${info.pin})`);
+        } else {
+          addLog('UPDATE', 'Phone remote closed');
+        }
+      } catch (e) { addLog('ISSUE', `Phone remote error: ${e}`); }
+    }
+
+    let memTimer = null;
+    function toggleAutoMem(on) {
+      if (memTimer) { clearInterval(memTimer); memTimer = null; }
+      if (on) memTimer = setInterval(() => { if (document.getElementById('view-memory').classList.contains('active')) loadMemory(); }, 4000);
+      playSound('click');
+    }
+
+    async function loadMemory() {
+      try {
+        const d = await (await fetch('/api/memory')).json();
+        const r = d.ram;
+        document.getElementById('navMemPct').textContent = `${r.percent}%`;
+        document.getElementById('statRam').textContent = fmtBytes(r.available_bytes);
+        document.getElementById('statRamSub').textContent = `${r.percent}% used • ${fmtBytes(r.total_bytes)} total`;
+        document.getElementById('memAvailHeader').textContent = `${fmtBytes(r.available_bytes)} available now`;
+        document.getElementById('ramText').textContent = `${fmtBytes(r.used_bytes)} used · ${fmtBytes(r.cache_bytes)} cache · ${fmtBytes(r.total_bytes)}`;
+        const usedPct = r.total_bytes ? (r.used_bytes / r.total_bytes) * 100 : 0;
+        const cachePct = r.total_bytes ? Math.min(100 - usedPct, (r.cache_bytes / r.total_bytes) * 100) : 0;
+        document.getElementById('ramUsedBar').style.width = `${usedPct.toFixed(1)}%`;
+        document.getElementById('ramCacheBar').style.width = `${cachePct.toFixed(1)}%`;
+        document.getElementById('swapText').textContent = `${fmtBytes(r.swap_used_bytes)} / ${fmtBytes(r.swap_total_bytes)}`;
+        document.getElementById('swapUsedBar').style.width = `${r.swap_total_bytes ? (r.swap_used_bytes / r.swap_total_bytes) * 100 : 0}%`;
+
+        const apps = d.apps || [];
+        document.getElementById('appList').innerHTML = apps.slice(0, 22).map((a) => `
+          <div class="app-row">
+            <div class="app-info">
+              <div class="app-name">${a.name}</div>
+              <div class="app-sub">${a.count} process${a.count === 1 ? '' : 'es'}${a.protected ? ' • part of your desktop session' : ''}</div>
+            </div>
+            <span class="app-ram">${a.size}</span>
+            ${a.protected
+              ? '<span class="tag tag-lock">Protected</span><span></span>'
+              : `<button class="act-btn" title="Close politely" onclick="closeApp('${a.name.replace(/'/g, "\\'")}', false)">×</button><button class="act-btn force" title="Force close (frozen app)" onclick="closeApp('${a.name.replace(/'/g, "\\'")}', true)">⚡</button>`}
+          </div>`).join('');
+
+        const zombies = d.zombies || [];
+        document.getElementById('zombieList').innerHTML = zombies.length
+          ? zombies.map((z) => `<div class="app-row"><div class="app-info"><div class="app-name">${z.name} · ${z.pid}</div><div class="app-sub">Already exited — waiting for its parent app to close</div></div><span class="tag tag-warn">Zombie</span><span></span><span></span></div>`).join('')
+          : `<div class="glass-card empty" style="padding:18px"><span>No stuck processes found.</span></div>`;
+      } catch (e) { addLog('ISSUE', `Memory load failed: ${e}`); }
+    }
+
+    async function closeApp(name, force) {
+      if (force && !confirm(`Force close "${name}" immediately? Unsaved work inside it may be lost.`)) return;
+      playSound('click');
+      try {
+        const res = await (await fetch('/api/memory/kill', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, force }),
+        })).json();
+        setTicker(res.message, null, res.ok ? 'idle' : 'error');
+        addLog(res.ok ? 'CLEANED' : 'ISSUE', res.message);
+        setTimeout(loadMemory, 500);
+      } catch (e) { addLog('ISSUE', `Close app error: ${e}`); }
+    }
+
+    async function loadExtras(minMb = 500) {
+      state.largeMinMb = minMb;
+      state.extrasLoaded = true;
+      document.querySelectorAll('#largeThresholdBtns .icon-pill').forEach((b) => b.classList.toggle('on', Number(b.dataset.mb) === minMb));
+      try {
+        const d = await (await fetch(`/api/extras?min_mb=${minMb}`)).json();
+        document.getElementById('dockerSub').textContent = d.docker_installed ? 'Docker detected on this PC.' : 'Docker is not installed on this PC.';
+        document.getElementById('dockerBadge').textContent = d.docker_installed ? 'Installed' : 'Not installed';
+
+        const broken = d.broken || [];
+        document.getElementById('brokenCount').textContent = broken.length ? `${broken.length} found` : 'clean';
+        document.getElementById('brokenList').innerHTML = broken.length
+          ? broken.map((b) => `<div class="extra-row">
+              <div style="min-width:0"><strong>${b.name}</strong><div class="extra-path">Missing: ${b.target}</div></div>
+              <span class="cat-size">${b.size}</span>
+              <button class="btn" style="padding:5px 11px;font-size:11px" onclick="trashItem('${b.path.replace(/'/g, "\\'")}', ${minMb})">Move to Trash</button>
+            </div>`).join('')
+          : `<div class="cat-sub" style="padding:4px 0">No broken app shortcuts found.</div>`;
+
+        const large = d.large_files || [];
+        document.getElementById('largeList').innerHTML = large.length
+          ? large.slice(0, 25).map((lf) => `<div class="extra-row">
+              <div style="min-width:0"><strong>${lf.name}</strong><div class="extra-path">${lf.path}</div></div>
+              <span class="cat-size">${lf.size}</span>
+              <button class="btn" style="padding:5px 11px;font-size:11px" onclick="trashItem('${lf.path.replace(/'/g, "\\'")}', ${minMb})">Move to Trash</button>
+            </div>`).join('')
+          : `<div class="cat-sub" style="padding:4px 0">No files over ${minMb >= 1024 ? (minMb/1024) + ' GB' : minMb + ' MB'} found in your personal folders.</div>`;
+
+        const tools = d.maint_tools || [];
+        document.getElementById('maintGrid').innerHTML = tools.map((t) => `
+          <button class="maint-btn" ${t.available ? '' : 'disabled'} onclick="runMaint('${t.id}', '${t.label}')">
+            <strong>${t.label}${t.needs_password ? '<span class="tag tag-lock">Password</span>' : ''}</strong>
+            <span>${t.available ? t.description : 'Not installed on this PC'}</span>
+          </button>`).join('');
+      } catch (e) { addLog('ISSUE', `Extras load failed: ${e}`); }
+    }
+
+    async function trashItem(path, minMb) {
+      if (!confirm(`Move this item to Trash?\n\n${path}\n\nYou can restore it from Trash later.`)) return;
+      playSound('click');
+      try {
+        const res = await (await fetch('/api/trash-file', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path }),
+        })).json();
+        setTicker(res.message, null, res.ok ? 'idle' : 'error');
+        addLog(res.ok ? 'CLEANED' : 'ISSUE', res.message);
+        loadExtras(minMb);
+      } catch (e) { addLog('ISSUE', `Move to Trash error: ${e}`); }
+    }
+
+    async function runMaint(id, label) {
+      if (state.busy) return;
+      playSound('click');
+      state.busy = true;
+      setTicker(`Running ${label}…`, 30, 'busy');
+      try {
+        await streamSSE('/api/stream/maint', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id }),
+        }, (ev) => {
+          if (ev.event === 'maint_log') addLog('UPDATE', `[${label}] ${ev.line}`);
+          else if (ev.event === 'maint_done') {
+            setTicker(ev.message, ev.ok ? 100 : 0, ev.ok ? 'idle' : 'error');
+            addLog(ev.ok ? 'UPDATED' : 'ISSUE', ev.message);
+          }
+        });
+      } catch (e) {
+        addLog('ISSUE', `${label} error: ${e}`);
+        setTicker(`${label} failed`, 0, 'error');
+      } finally { state.busy = false; }
+    }
+
+    (function init() {
+      const btn = document.getElementById('btnAudio');
+      btn.classList.toggle('on', state.audioOn);
+      btn.innerHTML = `<span class="dot"></span>${state.audioOn ? 'Sound' : 'Muted'}`;
+      renderLogs();
+      updateCleanHeroUI();
+      updateUpdHeroUI();
+      loadMemory();
+      const params = new URLSearchParams(location.search);
+      const startView = params.get('view');
+      if (startView && ['home', 'cleaner', 'memory', 'updater', 'history'].includes(startView)) switchView(startView);
+      if (params.get('autoscan') === '1') startScan().then(() => { if (params.get('inspect')) toggleInspect(params.get('inspect')); });
+      if (params.get('autocheck') === '1') checkUpdates();
+    })();
+  </script>
+</body>
+</html>

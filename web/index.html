@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>BloodWhite — Mobile Cockpit</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #08090c;
+      --card: #13161d;
+      --surface: #1b1f29;
+      --border: rgba(255, 255, 255, 0.08);
+      --red: #dc2626;
+      --red-hi: #ef4444;
+      --white: #f8fafc;
+      --muted: #94a3b8;
+      --mono: ui-monospace, SFMono-Regular, monospace;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background:
+        radial-gradient(ellipse 90% 40% at 50% -5%, rgba(220, 38, 38, 0.22), transparent 65%),
+        var(--bg);
+      color: var(--white);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      padding: 20px 16px 40px;
+      max-width: 440px;
+      margin: 0 auto;
+      min-height: 100vh;
+    }
+    .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 900; letter-spacing: 1.5px; }
+    .brand img { width: 32px; height: 32px; border-radius: 9px; border: 1px solid rgba(220, 38, 38, 0.5); }
+    .badge { background: var(--red); font-size: 10px; font-weight: 800; padding: 4px 10px; border-radius: 999px; letter-spacing: 0.8px; }
+    .card {
+      background: linear-gradient(170deg, #191d26, var(--card));
+      border: 1px solid var(--border);
+      border-top-color: rgba(255, 255, 255, 0.12);
+      border-radius: 22px;
+      padding: 18px;
+      margin-bottom: 14px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+    }
+    .card h2 { font-size: 15px; font-weight: 800; margin-bottom: 4px; }
+    .card p { font-size: 12.5px; color: var(--muted); margin-bottom: 14px; line-height: 1.4; }
+    .pin-input {
+      width: 100%;
+      background: #0a0c10;
+      border: 1px solid var(--border);
+      color: var(--white);
+      padding: 13px 16px;
+      border-radius: 14px;
+      font-family: var(--mono);
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 8px;
+      text-align: center;
+      outline: none;
+    }
+    .pin-input:focus { border-color: var(--red-hi); }
+    .btn {
+      width: 100%;
+      padding: 15px;
+      border-radius: 999px;
+      border: 1.5px solid rgba(255, 255, 255, 0.35);
+      background: linear-gradient(135deg, var(--red-hi), #991b1b);
+      color: var(--white);
+      font-size: 13.5px;
+      font-weight: 800;
+      letter-spacing: 1px;
+      cursor: pointer;
+      box-shadow: 0 8px 24px rgba(220, 38, 38, 0.35);
+      transition: transform 0.12s ease;
+    }
+    .btn:active { transform: scale(0.96); }
+    .btn-dark { background: var(--surface); border-color: var(--red); box-shadow: none; }
+    .bar-wrap { height: 6px; border-radius: 999px; background: #1e222b; overflow: hidden; margin-bottom: 12px; }
+    .bar { height: 100%; width: 0%; background: linear-gradient(90deg, #991b1b, var(--red-hi)); transition: width 0.25s ease; }
+    .log {
+      background: #06070a;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      min-height: 150px;
+      max-height: 240px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand"><img src="/assets/logo.png" alt="" />BLOODWHITE</div>
+    <span class="badge">MOBILE</span>
+  </div>
+
+  <div class="card">
+    <h2>Pair with PC</h2>
+    <p>Enter the 4-digit PIN displayed on your BloodWhite desktop cockpit.</p>
+    <input class="pin-input" id="pin" type="password" inputmode="numeric" maxlength="4" placeholder="••••" />
+  </div>
+
+  <div class="card">
+    <h2>Remote Safe Clean (Dry-Run)</h2>
+    <p>Previews reclaimable cache space without deleting anything or touching browsers.</p>
+    <button class="btn" onclick="streamAction('/api/stream/clean', { method: 'POST', body: { categories: ['user_caches', 'build_caches', 'trash_bins'], dry_run: true } })">START • PREVIEW CLEAN</button>
+  </div>
+
+  <div class="card">
+    <h2>Check Pending Updates</h2>
+    <p>Lists outdated Flatpak, Pacman, and AUR packages on your PC in real time.</p>
+    <button class="btn btn-dark" onclick="streamAction('/api/stream/check-updates', { method: 'GET' })">CHECK APP UPDATES</button>
+  </div>
+
+  <div class="bar-wrap"><div class="bar" id="bar"></div></div>
+  <div class="log" id="log">[READY] Enter PIN and run a command.</div>
+
+  <script>
+    async function streamAction(path, opts) {
+      const pin = document.getElementById('pin').value.trim();
+      const log = document.getElementById('log');
+      const bar = document.getElementById('bar');
+      log.textContent = `[CONNECTING] ${path}...\n`;
+      bar.style.width = '12%';
+      try {
+        const res = await fetch(path + (opts.method === 'GET' ? `?pin=${encodeURIComponent(pin)}` : ''), {
+          method: opts.method,
+          headers: { 'Content-Type': 'application/json', 'X-BloodWhite-Pin': pin },
+          body: opts.body ? JSON.stringify(opts.body) : undefined,
+        });
+        if (res.status === 401) {
+          log.textContent = '[401 UNAUTHORIZED] Wrong or missing PIN.\nCheck the desktop app banner.';
+          bar.style.width = '0%';
+          return;
+        }
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          const parts = buf.split('\n\n');
+          buf = parts.pop() || '';
+          for (const chunk of parts) {
+            if (!chunk.startsWith('data:')) continue;
+            const ev = JSON.parse(chunk.slice(5).trim());
+            if (ev.event === 'update_found') log.textContent += `• [${ev.source}] ${ev.name}: ${ev.current} → ${ev.target}\n`;
+            else if (ev.event === 'check_summary') { log.textContent += `[DONE] ${ev.count} pending update(s).\n`; bar.style.width = '100%'; }
+            else if (ev.event === 'clean_item') log.textContent += `• ${ev.status}: ${ev.path} (${ev.size})\n`;
+            else if (ev.event === 'clean_summary') { log.textContent += `[DONE] Would free ${ev.freed} (${ev.files_removed} items, ${ev.protected} protected).\n`; bar.style.width = '100%'; }
+            log.scrollTop = log.scrollHeight;
+          }
+        }
+      } catch (e) {
+        log.textContent += `[ERROR] ${e}\n`;
+      }
+    }
+  </script>
+</body>
+</html>

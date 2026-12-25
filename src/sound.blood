@@ -1,0 +1,77 @@
+namespace bloodwhite.sound
+
+pub fn generate_ignition_wav(samples_count: u64) -> Vec<u8> {
+    let sr: u32 = 22050
+    let samples: Vec<f32> = Vec.with_capacity(samples_count)
+    let phase1: f32 = 0.0
+    let phase2: f32 = 0.0
+    let phase3: f32 = 0.0
+    for i in 0..samples_count {
+        let t = (i.to_f64() / samples_count.to_f64()).to_f32()
+        // Smooth V12-style rev sweep: 75 Hz -> 210 Hz -> 125 Hz settle
+        let freq = if t < 0.45 {
+            75.0 + (t / 0.45) * 135.0
+        } else {
+            210.0 - ((t - 0.45) / 0.55) * 85.0
+        }
+        let dt = 1.0 / 22050.0
+        phase1 = audio.wrap01(phase1 + freq * dt)
+        phase2 = audio.wrap01(phase2 + (freq * 2.0) * dt)
+        phase3 = audio.wrap01(phase3 + (freq * 3.0) * dt)
+
+        let raw = 0.55 * audio.fast_sin01(phase1)
+            + 0.30 * audio.fast_sin01(phase2)
+            + 0.15 * audio.fast_sin01(phase3)
+
+        let attack = if t < 0.08 { t / 0.08 } else { 1.0 }
+        let release = if t > 0.72 { (1.0 - t) / 0.28 } else { 1.0 }
+        let env = attack * release * 0.28
+        samples.push(audio.tanh7(raw * 1.4) * env)
+    }
+    audio.encode_wav_mono_i16(samples.view_of(), sr) catch { audio.Error { .. } => [] }
+}
+
+pub fn play_ignition(muted: bool) needs { std.sys.Fs, std.sys.Process } {
+    if muted {
+        return
+    }
+    let wav = generate_ignition_wav(11025)
+    if wav.is_empty() {
+        return
+    }
+    let path = "/tmp/bloodwhite_ignition.wav"
+    let wrote = try {
+        std.sys.Fs.write(path, wav)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !wrote {
+        return
+    }
+    // Non-blocking best-effort playback on Linux/macOS
+    let _ = try {
+        std.sys.Process.run_status(std.sys.Command {
+            program: "sh",
+            args: ["-c", "(paplay /tmp/bloodwhite_ignition.wav || aplay -q /tmp/bloodwhite_ignition.wav || afplay /tmp/bloodwhite_ignition.wav) >/dev/null 2>&1 &"],
+            cwd: "",
+            env: .None,
+            stdout: .Inherit,
+            stderr: .Inherit,
+            timeout_ns: 0,
+            raw_win_args: .None,
+        })?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+test "generate_ignition_wav produces valid RIFF header" {
+    let wav = generate_ignition_wav(512)
+    assert wav.len() > 44
+    assert wav[0] == 82 // 'R'
+    assert wav[1] == 73 // 'I'
+    assert wav[2] == 70 // 'F'
+    assert wav[3] == 70 // 'F'
+}

@@ -1,0 +1,495 @@
+namespace bloodwhite.updater
+
+/// A single discovered outdated application or package.
+pub struct PendingUpdate {
+    pub name: str,
+    pub current_version: str,
+    pub target_version: str,
+    pub source: str, // "flatpak" | "pacman" | "aur" | "brew" | "winget" | "apt"
+    pub requires_elevation: bool,
+}
+
+/// A concrete package-manager upgrade command.
+pub struct UpdateStep {
+    pub source: str,
+    pub label: str,
+    pub program: str,
+    pub args: Vec<str>,
+    pub requires_elevation: bool,
+}
+
+/// Aggregate result of running an update plan.
+pub struct UpdateSummary {
+    pub steps_run: u64,
+    pub steps_succeeded: u64,
+    pub steps_failed: u64,
+    pub logs: Vec<str>,
+}
+
+/// Returns true if a `std.sys.Exit` represents exit code 0.
+pub fn exit_is_ok(status: std.sys.Exit) -> bool {
+    match status {
+        .Code { code } => code == 0
+        _ => false
+    }
+}
+
+/// Returns a human-readable message for non-zero exit codes (such as password cancellation).
+pub fn exit_label(status: std.sys.Exit) -> str {
+    match status {
+        .Code { code } => {
+            if code == 0 {
+                "Done"
+            } else if code == 126 || code == 127 {
+                "Password cancelled or denied"
+            } else {
+                "Stopped with code ${code}"
+            }
+        }
+        .Signal { number } => "Stopped by signal ${number}"
+        .Unknown => "Finished with unknown status"
+    }
+}
+
+/// Parses a `checkupdates` / `yay -Qua` / `paru -Qua` line like `aether 5.1.0-1 -> 5.1.0-2`.
+pub fn parse_arch_update_line(line: str, source: str, elevated: bool) -> Option<PendingUpdate> {
+    let trimmed = line.trim()
+    if trimmed.is_empty() || !trimmed.contains("->") {
+        return .None
+    }
+    let arrow_split = trimmed.split("->")
+    if arrow_split.len() < 2 {
+        return .None
+    }
+    let left = arrow_split[0].trim()
+    let right = arrow_split[1].trim()
+    let left_parts = left.split(" ")
+    if left_parts.len() < 2 {
+        return .None
+    }
+    let name = left_parts[0].trim()
+    let cur = left_parts[left_parts.len() - 1].trim()
+    let target = right.split(" ")[0].trim()
+    if name.is_empty() || target.is_empty() {
+        return .None
+    }
+    .Some(PendingUpdate {
+        name: name.clone(),
+        current_version: cur.clone(),
+        target_version: target.clone(),
+        source: source.clone(),
+        requires_elevation: elevated,
+    })
+}
+
+/// Parses a tab-separated `flatpak remote-ls --updates --columns=application,name,version,branch` line.
+pub fn parse_flatpak_update_line(line: str) -> Option<PendingUpdate> {
+    let trimmed = line.trim()
+    if trimmed.is_empty() {
+        return .None
+    }
+    let cols = trimmed.split("\t")
+    if cols.len() < 2 {
+        return .None
+    }
+    let app_id = cols[0].trim()
+    let name = if cols.len() >= 2 && !cols[1].trim().is_empty() { cols[1].trim() } else { app_id }
+    let ver = if cols.len() >= 3 && !cols[2].trim().is_empty() { cols[2].trim() } else { "latest" }
+    .Some(PendingUpdate {
+        name: name.clone(),
+        current_version: "installed",
+        target_version: ver.clone(),
+        source: "flatpak",
+        requires_elevation: false,
+    })
+}
+
+/// Parses a `brew outdated --verbose` line like `jq (1.6) < 1.7.1`.
+pub fn parse_brew_update_line(line: str) -> Option<PendingUpdate> {
+    let trimmed = line.trim()
+    if trimmed.is_empty() || !trimmed.contains("<") {
+        return .None
+    }
+    let sides = trimmed.split("<")
+    if sides.len() < 2 {
+        return .None
+    }
+    let left = sides[0].trim()
+    let target = sides[1].trim()
+    let parts = left.split(" ")
+    if parts.len() < 1 {
+        return .None
+    }
+    let name = parts[0].trim()
+    let cur = if parts.len() >= 2 { parts[1].replace("(", "").replace(")", "").trim() } else { "installed" }
+    .Some(PendingUpdate {
+        name: name.clone(),
+        current_version: cur.clone(),
+        target_version: target.clone(),
+        source: "brew",
+        requires_elevation: false,
+    })
+}
+
+/// Checks for pending updates across all available package managers on `os`.
+pub fn check_updates(os: bloodwhite.platform.OsKind, stream: bool) -> Vec<PendingUpdate> needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let found: Vec<PendingUpdate> = []
+    match os {
+        .Linux => {
+            if bloodwhite.platform.has_tool("/usr/bin/flatpak") {
+                check_one_cmd("flatpak", "Flatpak Apps", "flatpak", ["remote-ls", "--updates", "--columns=application,name,version,branch"], false, mut found, stream)
+            }
+            if bloodwhite.platform.has_tool("/usr/bin/checkupdates") {
+                check_one_cmd("pacman", "System Apps", "checkupdates", [], true, mut found, stream)
+            }
+            if bloodwhite.platform.has_tool("/usr/bin/yay") {
+                check_one_cmd("aur", "Community Apps (AUR)", "yay", ["-Qua"], true, mut found, stream)
+            } else if bloodwhite.platform.has_tool("/usr/bin/paru") {
+                check_one_cmd("aur", "Community Apps (AUR)", "paru", ["-Qua"], true, mut found, stream)
+            }
+        }
+        .MacOS => {
+            let brew_bin = if bloodwhite.platform.has_tool("/opt/homebrew/bin/brew") {
+                "/opt/homebrew/bin/brew"
+            } else {
+                "brew"
+            }
+            check_one_cmd("brew", "Homebrew Apps", brew_bin, ["outdated", "--verbose"], false, mut found, stream)
+        }
+        .Windows => {
+            check_one_cmd("winget", "Windows Apps", "winget", ["upgrade", "--include-unknown"], false, mut found, stream)
+        }
+    }
+    if stream {
+        let _ = try {
+            bloodwhite.json.emit_line("{\"event\":\"check_summary\",\"count\":${found.len()}}")?
+        } catch { std.sys.IoError { .. } => () }
+    }
+    found
+}
+
+fn check_one_cmd(source: str, label: str, program: str, args: Vec<str>, elevated: bool, mut found: Vec<PendingUpdate>, stream: bool) needs { std.sys.Process, std.sys.Stdio } {
+    if stream {
+        let _ = try {
+            bloodwhite.json.emit_line("{\"event\":\"checker_start\",\"source\":${bloodwhite.json.q(source)},\"label\":${bloodwhite.json.q(label)}}")?
+        } catch { std.sys.IoError { .. } => () }
+    }
+    let before = found.len()
+    let cmd = std.sys.Command {
+        program: program.clone(),
+        args: args.clone(),
+        cwd: "",
+        env: .None,
+        stdout: .Capture,
+        stderr: .Capture,
+        timeout_ns: 25000000000,
+        raw_win_args: .None,
+    }
+    let _ = try {
+        let out = std.sys.Process.run_status(cmd)?
+        let lines = out.stdout.lines()
+        for line in lines {
+            let parsed = if source == "flatpak" {
+                parse_flatpak_update_line(line)
+            } else if source == "brew" {
+                parse_brew_update_line(line)
+            } else {
+                parse_arch_update_line(line, source, elevated)
+            }
+            let .Some(u) = parsed else { continue }
+            if stream {
+                let el = if u.requires_elevation { "true" } else { "false" }
+                let _ = try {
+                    bloodwhite.json.emit_line("{\"event\":\"update_found\",\"name\":${bloodwhite.json.q(u.name)},\"current\":${bloodwhite.json.q(u.current_version)},\"target\":${bloodwhite.json.q(u.target_version)},\"source\":${bloodwhite.json.q(u.source)},\"requires_elevation\":${el}}")?
+                } catch { std.sys.IoError { .. } => () }
+            }
+            found.push(move u)
+        }
+        true
+    } catch { std.sys.IoError { .. } => false }
+    let added = found.len() - before
+    if stream {
+        let _ = try {
+            bloodwhite.json.emit_line("{\"event\":\"checker_done\",\"source\":${bloodwhite.json.q(source)},\"count\":${added}}")?
+        } catch { std.sys.IoError { .. } => () }
+    }
+}
+
+/// Builds a REAL bulk upgrade plan for `os`. On Linux, system/AUR upgrades automatically use `pkexec`
+/// when available so clicking "Update All" actually installs updates in bulk instead of just checking.
+pub fn build_update_plan(os: bloodwhite.platform.OsKind, sources_csv: str, elevate: bool) -> Vec<UpdateStep> needs { std.sys.Fs } {
+    let steps: Vec<UpdateStep> = []
+    let filter_on = !sources_csv.is_empty()
+    let has_pkexec = bloodwhite.platform.has_tool("/usr/bin/pkexec")
+
+    match os {
+        .Windows => {
+            if !filter_on || bloodwhite.cleaner.slug_in_csv("winget", sources_csv) {
+                steps.push(UpdateStep {
+                    source: "winget",
+                    label: "All Windows Apps (Winget)",
+                    program: "winget",
+                    args: ["upgrade", "--all", "--accept-source-agreements", "--accept-package-agreements"],
+                    requires_elevation: false,
+                })
+            }
+        }
+        .MacOS => {
+            if !filter_on || bloodwhite.cleaner.slug_in_csv("brew", sources_csv) {
+                let brew_bin = if bloodwhite.platform.has_tool("/opt/homebrew/bin/brew") {
+                    "/opt/homebrew/bin/brew"
+                } else {
+                    "brew"
+                }
+                steps.push(UpdateStep {
+                    source: "brew",
+                    label: "Refreshing App List",
+                    program: brew_bin.clone(),
+                    args: ["update"],
+                    requires_elevation: false,
+                })
+                steps.push(UpdateStep {
+                    source: "brew",
+                    label: "Updating All Homebrew Apps",
+                    program: brew_bin,
+                    args: ["upgrade"],
+                    requires_elevation: false,
+                })
+            }
+        }
+        .Linux => {
+            if bloodwhite.platform.has_tool("/usr/bin/flatpak") && (!filter_on || bloodwhite.cleaner.slug_in_csv("flatpak", sources_csv)) {
+                steps.push(UpdateStep {
+                    source: "flatpak",
+                    label: "Updating All Flatpak Apps",
+                    program: "flatpak",
+                    args: ["update", "-y"],
+                    requires_elevation: false,
+                })
+            }
+            if bloodwhite.platform.has_tool("/usr/bin/pacman") && (!filter_on || bloodwhite.cleaner.slug_in_csv("pacman", sources_csv)) {
+                if elevate && has_pkexec {
+                    steps.push(UpdateStep {
+                        source: "pacman",
+                        label: "Updating All System Apps",
+                        program: "pkexec",
+                        args: ["pacman", "-Syu", "--noconfirm"],
+                        requires_elevation: true,
+                    })
+                } else if has_pkexec {
+                    // Always run bulk system upgrade via graphical password dialog when user explicitly clicks Update
+                    steps.push(UpdateStep {
+                        source: "pacman",
+                        label: "Updating All System Apps",
+                        program: "pkexec",
+                        args: ["pacman", "-Syu", "--noconfirm"],
+                        requires_elevation: true,
+                    })
+                } else {
+                    steps.push(UpdateStep {
+                        source: "pacman",
+                        label: "Updating All System Apps",
+                        program: "sudo",
+                        args: ["pacman", "-Syu", "--noconfirm"],
+                        requires_elevation: true,
+                    })
+                }
+            }
+            if bloodwhite.platform.has_tool("/usr/bin/yay") && (!filter_on || bloodwhite.cleaner.slug_in_csv("aur", sources_csv)) {
+                if has_pkexec {
+                    steps.push(UpdateStep {
+                        source: "aur",
+                        label: "Updating All Community Apps (AUR)",
+                        program: "yay",
+                        args: ["--sudo", "pkexec", "-Sua", "--noconfirm"],
+                        requires_elevation: true,
+                    })
+                } else {
+                    steps.push(UpdateStep {
+                        source: "aur",
+                        label: "Updating All Community Apps (AUR)",
+                        program: "yay",
+                        args: ["-Sua", "--noconfirm"],
+                        requires_elevation: true,
+                    })
+                }
+            } else if bloodwhite.platform.has_tool("/usr/bin/paru") && (!filter_on || bloodwhite.cleaner.slug_in_csv("aur", sources_csv)) {
+                if has_pkexec {
+                    steps.push(UpdateStep {
+                        source: "aur",
+                        label: "Updating All Community Apps (AUR)",
+                        program: "paru",
+                        args: ["--sudo", "pkexec", "-Sua", "--noconfirm"],
+                        requires_elevation: true,
+                    })
+                } else {
+                    steps.push(UpdateStep {
+                        source: "aur",
+                        label: "Updating All Community Apps (AUR)",
+                        program: "paru",
+                        args: ["-Sua", "--noconfirm"],
+                        requires_elevation: true,
+                    })
+                }
+            }
+        }
+    }
+    steps
+}
+
+/// Runs the given update plan, checks real exit codes, and streams NDJSON progress lines.
+pub fn run_update_plan(steps: Vec<UpdateStep>, dry_run: bool, stream: bool) -> UpdateSummary needs { std.sys.Process, std.sys.Stdio } {
+    let summary = UpdateSummary {
+        steps_run: 0,
+        steps_succeeded: 0,
+        steps_failed: 0,
+        logs: [],
+    }
+    let total = steps.len()
+    for i in 0..total {
+        let step = steps[i]
+        summary.steps_run += 1
+        if stream {
+            let _ = try {
+                bloodwhite.json.emit_line("{\"event\":\"update_start\",\"index\":${i},\"total\":${total},\"source\":${bloodwhite.json.q(step.source)},\"label\":${bloodwhite.json.q(step.label)}}")?
+            } catch { std.sys.IoError { .. } => () }
+        }
+        if dry_run {
+            let msg = "[PREVIEW] ${step.label}: ${step.program}"
+            summary.logs.push(msg.clone())
+            summary.steps_succeeded += 1
+            if stream {
+                let _ = try {
+                    bloodwhite.json.emit_line("{\"event\":\"update_log\",\"source\":${bloodwhite.json.q(step.source)},\"line\":${bloodwhite.json.q(msg)}}")?
+                    bloodwhite.json.emit_line("{\"event\":\"update_done\",\"index\":${i},\"total\":${total},\"source\":${bloodwhite.json.q(step.source)},\"ok\":true,\"message\":\"Preview complete\"}")?
+                } catch { std.sys.IoError { .. } => () }
+            }
+            continue
+        }
+        let cmd = std.sys.Command {
+            program: step.program.clone(),
+            args: step.args.clone(),
+            cwd: "",
+            env: .None,
+            stdout: .Capture,
+            stderr: .Capture,
+            timeout_ns: 0,
+            raw_win_args: .None,
+        }
+        let ok = try {
+            let out = std.sys.Process.run_status(cmd)?
+            if !out.stdout.is_empty() {
+                for line in out.stdout.lines() {
+                    let t = line.trim()
+                    if !t.is_empty() {
+                        summary.logs.push(t.clone())
+                        if stream {
+                            let _ = try {
+                                bloodwhite.json.emit_line("{\"event\":\"update_log\",\"source\":${bloodwhite.json.q(step.source)},\"line\":${bloodwhite.json.q(t)}}")?
+                            } catch { std.sys.IoError { .. } => () }
+                        }
+                    }
+                }
+            }
+            if !out.stderr.is_empty() {
+                for line in out.stderr.lines() {
+                    let t = line.trim()
+                    if !t.is_empty() {
+                        summary.logs.push(t.clone())
+                        if stream {
+                            let _ = try {
+                                bloodwhite.json.emit_line("{\"event\":\"update_log\",\"source\":${bloodwhite.json.q(step.source)},\"line\":${bloodwhite.json.q(t)}}")?
+                            } catch { std.sys.IoError { .. } => () }
+                        }
+                    }
+                }
+            }
+            let status_ok = exit_is_ok(out.status)
+            let status_msg = exit_label(out.status)
+            if status_ok {
+                summary.steps_succeeded += 1
+            } else {
+                summary.steps_failed += 1
+                summary.logs.push(status_msg.clone())
+                if stream {
+                    let _ = try {
+                        bloodwhite.json.emit_line("{\"event\":\"update_log\",\"source\":${bloodwhite.json.q(step.source)},\"line\":${bloodwhite.json.q(status_msg)}}")?
+                    } catch { std.sys.IoError { .. } => () }
+                }
+            }
+            status_ok
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                summary.steps_failed += 1
+                let err_msg = "Could not start ${step.label}: ${kind}"
+                summary.logs.push(err_msg.clone())
+                if stream {
+                    let _ = try {
+                        bloodwhite.json.emit_line("{\"event\":\"update_log\",\"source\":${bloodwhite.json.q(step.source)},\"line\":${bloodwhite.json.q(err_msg)}}")?
+                    } catch { std.sys.IoError { .. } => () }
+                }
+                false
+            }
+        }
+        if stream {
+            let ok_str = if ok { "true" } else { "false" }
+            let msg = if ok { "Updated" } else { "Failed or cancelled" }
+            let _ = try {
+                bloodwhite.json.emit_line("{\"event\":\"update_done\",\"index\":${i},\"total\":${total},\"source\":${bloodwhite.json.q(step.source)},\"ok\":${ok_str},\"message\":${bloodwhite.json.q(msg)}}")?
+            } catch { std.sys.IoError { .. } => () }
+        }
+    }
+    summary
+}
+
+test "exit_is_ok accurately differentiates 0 vs cancelled" {
+    assert exit_is_ok(std.sys.Exit.Code { code: 0 })
+    assert !exit_is_ok(std.sys.Exit.Code { code: 126 })
+    assert exit_label(std.sys.Exit.Code { code: 126 }) == "Password cancelled or denied"
+}
+
+test "parse_arch_update_line parses real checkupdates output" {
+    let .Some(u) = parse_arch_update_line("aether 5.1.0-1 -> 5.1.0-2", "pacman", true) else {
+        assert false
+        return
+    }
+    assert u.name == "aether"
+    assert u.current_version == "5.1.0-1"
+    assert u.target_version == "5.1.0-2"
+    assert u.source == "pacman"
+    assert u.requires_elevation
+}
+
+test "parse_flatpak_update_line parses tab-separated output" {
+    let .Some(u) = parse_flatpak_update_line("org.mozilla.firefox\tFirefox\t133.0\tstable") else {
+        assert false
+        return
+    }
+    assert u.name == "Firefox"
+    assert u.target_version == "133.0"
+    assert u.source == "flatpak"
+    assert !u.requires_elevation
+}
+
+test "parse_brew_update_line parses verbose outdated output" {
+    let .Some(u) = parse_brew_update_line("jq (1.6) < 1.7.1") else {
+        assert false
+        return
+    }
+    assert u.name == "jq"
+    assert u.current_version == "1.6"
+    assert u.target_version == "1.7.1"
+}
+
+test "Linux plan uses pkexec pacman -Syu and yay --sudo pkexec for real bulk updates" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/usr/bin")?
+        std.sys.write_text("/usr/bin/pacman", "")?
+        std.sys.write_text("/usr/bin/yay", "")?
+        std.sys.write_text("/usr/bin/pkexec", "")?
+        let plan = build_update_plan(.Linux, "pacman,aur", false)
+        assert plan.len() == 2
+        assert plan[0].program == "pkexec"
+        assert plan[1].program == "yay"
+    }
+}

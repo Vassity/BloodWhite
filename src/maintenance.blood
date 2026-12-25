@@ -1,0 +1,169 @@
+namespace bloodwhite.maintenance
+
+/// Describes a quick one-click system maintenance tool.
+pub struct MaintTool {
+    pub id: str,
+    pub label: str,
+    pub description: str,
+    pub needs_password: bool,
+    pub program: str,
+    pub args: Vec<str>,
+    pub available: bool,
+}
+
+/// Returns the list of available one-click maintenance actions for `os`.
+pub fn list_tools(os: bloodwhite.platform.OsKind, home: str) -> Vec<MaintTool> needs { std.sys.Fs } {
+    let tools: Vec<MaintTool> = []
+    match os {
+        .Linux => {
+            let has_pkexec = bloodwhite.platform.has_tool("/usr/bin/pkexec")
+            tools.push(MaintTool {
+                id: "font_cache",
+                label: "Font cache",
+                description: "Refresh font list if text looks missing or blurry",
+                needs_password: false,
+                program: "fc-cache",
+                args: ["-f"],
+                available: bloodwhite.platform.has_tool("/usr/bin/fc-cache"),
+            })
+            tools.push(MaintTool {
+                id: "launchers",
+                label: "App shortcuts",
+                description: "Refresh your app search menu after installs",
+                needs_password: false,
+                program: "update-desktop-database",
+                args: ["$home/.local/share/applications"],
+                available: bloodwhite.platform.has_tool("/usr/bin/update-desktop-database"),
+            })
+            tools.push(MaintTool {
+                id: "dns_cache",
+                label: "DNS cache",
+                description: "Clear saved website addresses to fix loading issues",
+                needs_password: true,
+                program: if has_pkexec { "pkexec" } else { "resolvectl" },
+                args: if has_pkexec { ["resolvectl", "flush-caches"] } else { ["flush-caches"] },
+                available: bloodwhite.platform.has_tool("/usr/bin/resolvectl"),
+            })
+            tools.push(MaintTool {
+                id: "trim_ssd",
+                label: "Trim SSD",
+                description: "Keep your solid-state drive fast and healthy",
+                needs_password: true,
+                program: if has_pkexec { "pkexec" } else { "fstrim" },
+                args: if has_pkexec { ["fstrim", "-av"] } else { ["-av"] },
+                available: bloodwhite.platform.has_tool("/usr/bin/fstrim"),
+            })
+            tools.push(MaintTool {
+                id: "search_index",
+                label: "Search index",
+                description: "Rebuild the fast file search index",
+                needs_password: true,
+                program: if has_pkexec { "pkexec" } else { "updatedb" },
+                args: if has_pkexec { ["updatedb"] } else { [] },
+                available: bloodwhite.platform.has_tool("/usr/bin/updatedb"),
+            })
+            tools.push(MaintTool {
+                id: "drop_cache",
+                label: "Drop file cache",
+                description: "Empty standby RAM file cache (normally not needed)",
+                needs_password: true,
+                program: if has_pkexec { "pkexec" } else { "sysctl" },
+                args: if has_pkexec { ["sh", "-c", "sync && sysctl -w vm.drop_caches=3"] } else { ["-w", "vm.drop_caches=3"] },
+                available: bloodwhite.platform.has_tool("/usr/bin/sysctl"),
+            })
+        }
+        .MacOS => {
+            tools.push(MaintTool {
+                id: "dns_cache",
+                label: "DNS cache",
+                description: "Clear saved website addresses",
+                needs_password: true,
+                program: "dscacheutil",
+                args: ["-flushcache"],
+                available: true,
+            })
+        }
+        .Windows => {
+            tools.push(MaintTool {
+                id: "dns_cache",
+                label: "DNS cache",
+                description: "Clear saved website addresses",
+                needs_password: false,
+                program: "ipconfig",
+                args: ["/flushdns"],
+                available: true,
+            })
+        }
+    }
+    tools
+}
+
+/// Runs a single maintenance tool by `id`, streaming NDJSON status events.
+pub fn run_tool(id: str, os: bloodwhite.platform.OsKind, home: str, stream: bool) -> (bool, str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let tools = list_tools(os, home)
+    for t in tools {
+        if t.id != id {
+            continue
+        }
+        if !t.available {
+            return (false, "${t.label} is not installed on this PC")
+        }
+        if stream {
+            let _ = try {
+                bloodwhite.json.emit_line("{\"event\":\"maint_start\",\"id\":${bloodwhite.json.q(t.id)},\"label\":${bloodwhite.json.q(t.label)}}")?
+            } catch { std.sys.IoError { .. } => () }
+        }
+        let cmd = std.sys.Command {
+            program: t.program.clone(),
+            args: t.args.clone(),
+            cwd: "",
+            env: .None,
+            stdout: .Capture,
+            stderr: .Capture,
+            timeout_ns: 120000000000,
+            raw_win_args: .None,
+        }
+        return try {
+            let out = std.sys.Process.run_status(cmd)?
+            if stream && !out.stdout.is_empty() {
+                for line in out.stdout.lines() {
+                    let s = line.trim()
+                    if !s.is_empty() {
+                        let _ = try {
+                            bloodwhite.json.emit_line("{\"event\":\"maint_log\",\"id\":${bloodwhite.json.q(t.id)},\"line\":${bloodwhite.json.q(s)}}")?
+                        } catch { std.sys.IoError { .. } => () }
+                    }
+                }
+            }
+            let ok = bloodwhite.updater.exit_is_ok(out.status)
+            let msg = if ok { "${t.label} refreshed!" } else { bloodwhite.updater.exit_label(out.status) }
+            if stream {
+                let ok_s = if ok { "true" } else { "false" }
+                let _ = try {
+                    bloodwhite.json.emit_line("{\"event\":\"maint_done\",\"id\":${bloodwhite.json.q(t.id)},\"ok\":${ok_s},\"message\":${bloodwhite.json.q(msg)}}")?
+                } catch { std.sys.IoError { .. } => () }
+            }
+            (ok, msg)
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                let msg = "Could not run ${t.label}: ${kind}"
+                if stream {
+                    let _ = try {
+                        bloodwhite.json.emit_line("{\"event\":\"maint_done\",\"id\":${bloodwhite.json.q(t.id)},\"ok\":false,\"message\":${bloodwhite.json.q(msg)}}")?
+                    } catch { std.sys.IoError { .. } => () }
+                }
+                (false, msg)
+            }
+        }
+    }
+    (false, "Unknown maintenance tool: ${id}")
+}
+
+test "list_tools returns 6 Linux maintenance tools" {
+    provide { std.sys.MemFs } {
+        let tools = list_tools(.Linux, "/home/test")
+        assert tools.len() == 6
+        assert tools[0].id == "font_cache"
+        assert tools[5].id == "drop_cache"
+    }
+}

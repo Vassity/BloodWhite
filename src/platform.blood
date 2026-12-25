@@ -1,0 +1,121 @@
+namespace bloodwhite.platform
+
+@derive(Copy, Eq, Hash)
+pub enum OsKind {
+    Linux,
+    MacOS,
+    Windows,
+}
+
+@derive(Copy, Eq, Hash)
+pub enum LinuxPkgMgr {
+    Pacman,
+    Apt,
+    Dnf,
+    Zypper,
+    Unknown,
+}
+
+/// Returns the display name of the operating system.
+pub fn os_name(os: OsKind) -> str {
+    match os {
+        .Linux => "Linux"
+        .MacOS => "macOS"
+        .Windows => "Windows"
+    }
+}
+
+/// Detects the current host operating system via environment and system markers.
+pub fn detect_os() -> OsKind needs { std.sys.Env, std.sys.Fs } {
+    let win_os = std.sys.Env.var("OS") ?? ""
+    if win_os.contains("Windows") {
+        return .Windows
+    }
+    let has_apple = try { std.sys.Fs.exists("/System/Library/CoreServices/SystemVersion.plist")? } catch { std.sys.IoError { .. } => false }
+    if has_apple {
+        return .MacOS
+    }
+    .Linux
+}
+
+/// Returns the user's home directory.
+pub fn home_dir() -> str needs { std.sys.Env } {
+    let h = std.sys.Env.var("HOME") ?? ""
+    if !h.is_empty() {
+        return h
+    }
+    let up = std.sys.Env.var("USERPROFILE") ?? ""
+    if !up.is_empty() {
+        return up
+    }
+    "/tmp"
+}
+
+/// Returns the system temporary directory.
+pub fn temp_dir() -> str needs { std.sys.Env } {
+    let t = std.sys.Env.var("TEMP") ?? ""
+    if !t.is_empty() {
+        return t
+    }
+    let tmp = std.sys.Env.var("TMP") ?? ""
+    if !tmp.is_empty() {
+        return tmp
+    }
+    "/tmp"
+}
+
+/// Detects the primary Linux distribution package manager.
+pub fn detect_linux_pkg_mgr() -> LinuxPkgMgr needs { std.sys.Fs } {
+    if has_tool("/usr/bin/pacman") {
+        return .Pacman
+    }
+    if has_tool("/usr/bin/apt-get") {
+        return .Apt
+    }
+    if has_tool("/usr/bin/dnf") {
+        return .Dnf
+    }
+    if has_tool("/usr/bin/zypper") {
+        return .Zypper
+    }
+    .Unknown
+}
+
+/// Returns the graphical elevation helper path on the current OS, or empty if unavailable.
+pub fn elevation_tool(os: OsKind) -> str needs { std.sys.Fs } {
+    match os {
+        .Linux => {
+            if has_tool("/usr/bin/pkexec") {
+                return "/usr/bin/pkexec"
+            }
+            ""
+        }
+        .MacOS => {
+            if has_tool("/usr/bin/osascript") {
+                return "/usr/bin/osascript"
+            }
+            ""
+        }
+        .Windows => ""
+    }
+}
+
+/// Checks whether a tool binary exists at `path`.
+pub fn has_tool(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+test "os_name formats all targets" {
+    assert os_name(.Linux) == "Linux"
+    assert os_name(.MacOS) == "macOS"
+    assert os_name(.Windows) == "Windows"
+}
+
+test "elevation_tool detects pkexec on Linux in MemFs" {
+    provide { std.sys.MemFs } {
+        assert elevation_tool(.Linux) == ""
+        std.sys.Fs.make_dir_all("/usr/bin")?
+        std.sys.write_text("/usr/bin/pkexec", "")?
+        assert elevation_tool(.Linux) == "/usr/bin/pkexec"
+    }
+}

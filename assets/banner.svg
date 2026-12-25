@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0A0C0F"/>
+      <stop offset="60%" stop-color="#14171D"/>
+      <stop offset="100%" stop-color="#0D0F12"/>
+    </linearGradient>
+    <linearGradient id="rosso" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#991B1B"/>
+      <stop offset="50%" stop-color="#DC2626"/>
+      <stop offset="100%" stop-color="#EF4444"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="360" rx="20" fill="url(#bg)" stroke="#232730" stroke-width="2"/>
+  <rect x="0" y="346" width="1200" height="14" rx="4" fill="url(#rosso)"/>
+
+  <!-- Emblem -->
+  <g transform="translate(80, 62) scale(0.92)">
+    <path d="M128 16 L224 52 V128 C224 184 180 226 128 242 C76 226 32 184 32 128 V52 Z"
+          fill="#16191F" stroke="#2E3440" stroke-width="5"/>
+    <path d="M128 32 L208 62 V126 C208 174 172 210 128 224 C84 210 48 174 48 126 V62 Z"
+          fill="none" stroke="#DC2626" stroke-width="6"/>
+    <circle cx="128" cy="128" r="54" fill="#0D0F12" stroke="#2E3440" stroke-width="4"/>
+    <path d="M84 160 A54 54 0 1 1 172 160" fill="none" stroke="#EF4444" stroke-width="8" stroke-linecap="round"/>
+    <path d="M128 84 C142 106 150 120 150 132 A22 22 0 1 1 106 132 C106 120 114 106 128 84 Z" fill="#DC2626"/>
+    <path d="M128 96 C135 110 140 120 140 129 A12 12 0 1 1 116 129 C116 120 121 110 128 96 Z" fill="#F8FAFC"/>
+  </g>
+
+  <!-- Title & Copy -->
+  <text x="350" y="150" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="68" font-weight="800" fill="#F8FAFC" letter-spacing="2">BLOODWHITE</text>
+  <rect x="350" y="172" width="170" height="30" rx="15" fill="#DC2626"/>
+  <text x="435" y="192" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="700" fill="#F8FAFC" text-anchor="middle" letter-spacing="1.5">WRITTEN IN BLOOD</text>
+
+  <text x="350" y="242" font-family="system-ui, -apple-system, sans-serif" font-size="22" fill="#94A3B8">Sovereign PC Cleaner &amp; Cross-OS Software Updater.</text>
+  <text x="350" y="276" font-family="system-ui, -apple-system, sans-serif" font-size="18" fill="#CBD5E1">Zero browser tampering  •  Linux, macOS &amp; Windows  •  Mobile Companion</text>
+</svg>

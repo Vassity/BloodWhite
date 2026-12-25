@@ -1,0 +1,254 @@
+namespace bloodwhite.extras
+
+/// Represents a broken `.desktop` shortcut whose target program no longer exists.
+pub struct BrokenLauncher {
+    pub name: str,
+    pub path: str,
+    pub exec_target: str,
+    pub bytes: u64,
+}
+
+/// Represents a large user file found for optional review & Move to Trash.
+pub struct LargeFile {
+    pub name: str,
+    pub path: str,
+    pub bytes: u64,
+}
+
+/// Returns the first token of a `.desktop` `Exec=` line (strips quotes and `%f`/`%U` args).
+pub fn parse_desktop_exec(text: str) -> str {
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.starts_with("Exec=") {
+            let rhs = trimmed[5..trimmed.len()].trim()
+            if rhs.is_empty() {
+                return ""
+            }
+            let cleaned = if rhs.starts_with("\"") {
+                let rest = rhs[1..rhs.len()]
+                let end = rest.find("\"") catch { NotFound { .. } => rest.len() }
+                rest[0..end].trim()
+            } else {
+                rhs.split(" ")[0].trim()
+            }
+            return cleaned.clone()
+        }
+    }
+    ""
+}
+
+fn exec_exists(bin: str, home: str) -> bool needs { std.sys.Fs } {
+    if bin.is_empty() {
+        return true
+    }
+    // Skip shell wrappers / env invocations
+    if bin == "env" || bin == "sh" || bin == "bash" || bin == "flatpak" || bin == "gtk-launch" || bin == "xdg-open" {
+        return true
+    }
+    if bin.starts_with("/") {
+        return bloodwhite.platform.has_tool(bin)
+    }
+    let prefixes: [str; 5] = [
+        "/usr/bin", "/bin", "/usr/local/bin", "/usr/games", "$home/.local/bin"
+    ]
+    for p in prefixes {
+        if bloodwhite.platform.has_tool("${p}/${bin}") {
+            return true
+        }
+    }
+    false
+}
+
+/// Scans user app shortcut & autostart folders for `.desktop` entries pointing to missing programs.
+pub fn find_broken_launchers(home: str) -> Vec<BrokenLauncher> needs { std.sys.Fs } {
+    let broken: Vec<BrokenLauncher> = []
+    let dirs: [str; 2] = [
+        "$home/.local/share/applications",
+        "$home/.config/autostart"
+    ]
+    for dir in dirs {
+        let exists = try { std.sys.Fs.exists(dir)? } catch { std.sys.IoError { .. } => false }
+        if !exists {
+            continue
+        }
+        let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => continue }
+        for e in entries {
+            if !e.name.ends_with(".desktop") {
+                continue
+            }
+            let full = std.path.join(dir, e.name)
+            let content = try { std.sys.Fs.read_text(full)? } catch {
+                std.sys.IoError { .. } => continue
+                std.Malformed { .. } => continue
+            }
+            let target = parse_desktop_exec(content)
+            if !target.is_empty() && !exec_exists(target, home) {
+                let st = try { std.sys.Fs.stat(full)? } catch { std.sys.IoError { .. } => continue }
+                broken.push(BrokenLauncher {
+                    name: e.name.clone(),
+                    path: move full,
+                    exec_target: move target,
+                    bytes: st.len,
+                })
+            }
+        }
+    }
+    broken
+}
+
+/// Recursively collects files >= `min_bytes` inside a folder up to `depth`.
+fn walk_large(dir: str, min_bytes: u64, depth: u64, mut out: Vec<LargeFile>) needs { std.sys.Fs } {
+    let exists = try { std.sys.Fs.exists(dir)? } catch { std.sys.IoError { .. } => false }
+    if !exists {
+        return
+    }
+    let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => return }
+    for e in entries {
+        if e.name.starts_with(".") || bloodwhite.cleaner.is_protected_name(e.name) {
+            continue
+        }
+        let full = std.path.join(dir, e.name)
+        match e.kind {
+            .File => {
+                let st = try { std.sys.Fs.stat(full)? } catch { std.sys.IoError { .. } => continue }
+                if st.len >= min_bytes {
+                    out.push(LargeFile {
+                        name: e.name.clone(),
+                        path: move full,
+                        bytes: st.len,
+                    })
+                }
+            }
+            .Dir => {
+                if depth > 0 {
+                    walk_large(full, min_bytes, depth - 1, mut out)
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Finds files >= `min_bytes` inside user home media/document folders (sorted largest first).
+pub fn find_large_files(home: str, min_bytes: u64) -> Vec<LargeFile> needs { std.sys.Fs } {
+    let found: Vec<LargeFile> = []
+    let folders: [str; 6] = [
+        "$home/Downloads",
+        "$home/Videos",
+        "$home/Documents",
+        "$home/Desktop",
+        "$home/Pictures",
+        "$home/Music"
+    ]
+    for f in folders {
+        walk_large(f, min_bytes, 4, mut found)
+    }
+    // Sort largest first
+    let n = found.len()
+    for i in 0..n {
+        let best = i
+        for j in (i + 1)..n {
+            if found[j].bytes > found[best].bytes {
+                best = j
+            }
+        }
+        if best != i {
+            let tn = found[i].name.clone()
+            let tp = found[i].path.clone()
+            let tb = found[i].bytes
+            found[i].name = found[best].name.clone()
+            found[i].path = found[best].path.clone()
+            found[i].bytes = found[best].bytes
+            found[best].name = move tn
+            found[best].path = move tp
+            found[best].bytes = tb
+        }
+    }
+    found
+}
+
+/// Moves a file safely and reversibly into the user's Trash folder (never hard-deletes).
+/// Uses atomic `rename` first, falling back to `mv` across filesystems so huge files never fill RAM.
+pub fn move_to_trash(path: str, home: str) -> (bool, str) needs { std.sys.Fs, std.sys.Process } {
+    if path.is_empty() {
+        return (false, "Missing file path")
+    }
+    // Safety boundary: only allow paths inside home or /tmp
+    if !path.starts_with(home) && !path.starts_with("/tmp/") {
+        return (false, "Only files inside your home folder can be moved to Trash.")
+    }
+    let parts = path.split("/")
+    let leaf = parts[parts.len() - 1].clone()
+    if leaf.is_empty() || bloodwhite.cleaner.is_protected_name(leaf) {
+        return (false, "This file is marked as protected and cannot be moved.")
+    }
+    let trash_dir = "$home/.local/share/Trash/files"
+    let _ = try { std.sys.Fs.make_dir_all(trash_dir)? } catch { std.sys.IoError { .. } => () }
+    let dest = "$trash_dir/$leaf"
+    let moved = try {
+        std.sys.Fs.rename(path, dest)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if moved {
+        return (true, "Moved $leaf to Trash")
+    }
+    // Fallback for cross-device moves (e.g., /tmp -> home) or name collisions
+    let cmd = std.sys.Command {
+        program: "mv",
+        args: ["--", path.clone(), dest],
+        cwd: "",
+        env: .None,
+        stdout: .Capture,
+        stderr: .Capture,
+        timeout_ns: 60000000000,
+        raw_win_args: .None,
+    }
+    try {
+        let out = std.sys.Process.run_status(cmd)?
+        if bloodwhite.updater.exit_is_ok(out.status) {
+            (true, "Moved $leaf to Trash")
+        } else {
+            (false, "Could not move $leaf to Trash: ${out.stderr.trim()}")
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => (false, "Could not move $leaf to Trash: ${kind}")
+    }
+}
+
+/// Checks whether Docker is installed on the host machine.
+pub fn docker_installed() -> bool needs { std.sys.Fs } {
+    bloodwhite.platform.has_tool("/usr/bin/docker") || bloodwhite.platform.has_tool("/usr/local/bin/docker")
+}
+
+test "parse_desktop_exec extracts binary path" {
+    assert parse_desktop_exec("[Desktop Entry]\nName=Foo\nExec=/usr/bin/nonexistent --flag %U\n") == "/usr/bin/nonexistent"
+    assert parse_desktop_exec("[Desktop Entry]\nExec=\"/opt/My App/run\" %f\n") == "/opt/My App/run"
+}
+
+test "find_broken_launchers detects missing binary in MemFs" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/home/u/.local/share/applications")?
+        std.sys.write_text("/home/u/.local/share/applications/dead.desktop", "[Desktop Entry]\nExec=/opt/deleted/app\n")?
+        std.sys.Fs.make_dir_all("/usr/bin")?
+        std.sys.write_text("/usr/bin/realapp", "")?
+        std.sys.write_text("/home/u/.local/share/applications/live.desktop", "[Desktop Entry]\nExec=realapp\n")?
+        let broken = find_broken_launchers("/home/u")
+        assert broken.len() == 1
+        assert broken[0].name == "dead.desktop"
+    }
+}
+
+test "move_to_trash moves file reversibly in MemFs" {
+    provide { std.sys.Host } {
+        provide { std.sys.MemFs } {
+            std.sys.Fs.make_dir_all("/home/u/Downloads")?
+            std.sys.write_text("/home/u/Downloads/big.iso", "abcdef")?
+            let (ok, _msg) = move_to_trash("/home/u/Downloads/big.iso", "/home/u")
+            assert ok
+            assert !(std.sys.Fs.exists("/home/u/Downloads/big.iso")?)
+            assert std.sys.Fs.exists("/home/u/.local/share/Trash/files/big.iso")?
+        }
+    }
+}

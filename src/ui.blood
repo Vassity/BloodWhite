@@ -1,0 +1,367 @@
+namespace bloodwhite.ui_cockpit
+
+pub const APP_VERSION: str = "0.3.0"
+
+@derive(Copy, Eq)
+pub enum Msg {
+    IgniteClean,
+    IgniteUpdate,
+    ToggleDrawer,
+    ToggleMute,
+    ToggleCompanion,
+    ToggleCategory(u64),
+    SelectAllSafe,
+    ClearAllCategories,
+    ScanSizes,
+    CheckSelfUpdate,
+}
+
+pub struct CockpitState {
+    pub os: bloodwhite.platform.OsKind,
+    pub home: str,
+    pub tmp: str,
+    pub categories: Vec<bloodwhite.cleaner.CleanCategory>,
+    pub drawer_open: bool,
+    pub muted: bool,
+    pub companion_open: bool,
+    pub companion_pin: str,
+    pub busy: bool,
+    pub rpm_target: f32,
+    pub freed_label: str,
+    pub update_status: str,
+    pub self_update_msg: str,
+    pub logs: Vec<str>,
+}
+
+pub fn initial_state(os: bloodwhite.platform.OsKind, home: str, tmp: str) -> CockpitState {
+    let cats = bloodwhite.cleaner.default_categories(os)
+    let logs: Vec<str> = [
+        "[COCKPIT] BloodWhite v${APP_VERSION} online (${bloodwhite.platform.os_name(os)})",
+        "[GUARD] Browser profiles, logins, autofill & SSH keys are locked-safe.",
+        "[READY] Press ENGINE START: CLEAN or ENGINE START: UPDATE."
+    ]
+    CockpitState {
+        os: os,
+        home: home.clone(),
+        tmp: tmp.clone(),
+        categories: move cats,
+        drawer_open: false,
+        muted: false,
+        companion_open: false,
+        companion_pin: "4812",
+        busy: false,
+        rpm_target: 0.12,
+        freed_label: "ready",
+        update_status: "standby",
+        self_update_msg: "v${APP_VERSION}",
+        logs: move logs,
+    }
+}
+
+fn c_bg() -> ui.Color { ui.Color { r: 0.051, g: 0.059, b: 0.071, a: 1.0 } }       // #0D0F12 Carbon Black
+fn c_card() -> ui.Color { ui.Color { r: 0.086, g: 0.098, b: 0.122, a: 1.0 } }     // #16191F Gunmetal Carbon
+fn c_surface() -> ui.Color { ui.Color { r: 0.118, g: 0.133, b: 0.169, a: 1.0 } }  // #1E222B Elevated Gray
+fn c_border() -> ui.Color { ui.Color { r: 0.180, g: 0.204, b: 0.251, a: 1.0 } }   // #2E3440 Hairline
+fn c_red() -> ui.Color { ui.Color { r: 0.863, g: 0.149, b: 0.149, a: 1.0 } }      // #DC2626 Rosso Corsa
+fn c_red_hi() -> ui.Color { ui.Color { r: 0.937, g: 0.267, b: 0.267, a: 1.0 } }   // #EF4444 Redline
+fn c_red_lo() -> ui.Color { ui.Color { r: 0.600, g: 0.106, b: 0.106, a: 1.0 } }   // #991B1B Deep Red
+fn c_white() -> ui.Color { ui.Color { r: 0.973, g: 0.980, b: 0.988, a: 1.0 } }    // #F8FAFC Crisp White
+fn c_muted() -> ui.Color { ui.Color { r: 0.580, g: 0.639, b: 0.722, a: 1.0 } }    // #94A3B8 Telemetry Gray
+fn c_amber() -> ui.Color { ui.Color { r: 0.961, g: 0.620, b: 0.043, a: 1.0 } }    // #F59E0B Check-First
+
+pub fn draw(s: CockpitState, mut v: ui.View<Msg>) {
+    let root_st = v.style(ui.Style { bg: .Some(c_bg()), pad: ui.Insets.all(20.0) })
+    let card_st = v.style(ui.Style {
+        bg: .Some(c_card()),
+        border: .Some(c_border()),
+        border_w: 1.0,
+        radius: 14.0,
+        pad: ui.Insets.all(16.0),
+    })
+    let pill_st = v.style(ui.Style {
+        bg: .Some(c_surface()),
+        hover_bg: .Some(c_border()),
+        border: .Some(c_border()),
+        border_w: 1.0,
+        corners: .Capsule,
+        color: .Some(c_white()),
+        pad: ui.Insets.xy(12.0, 6.0),
+        font: ui.Font { scale: 0.85, face: ui.FACE_SEMIBOLD, size_pt: 0.0, align: .Center, explicit_face: true },
+    })
+    let title_st = v.style(ui.Style {
+        color: .Some(c_white()),
+        font: ui.Font { scale: 1.45, face: ui.FACE_BOLD, size_pt: 0.0, align: .Left, explicit_face: true },
+    })
+    let sub_st = v.style(ui.Style {
+        color: .Some(c_muted()),
+        font: ui.Font { scale: 0.85, face: ui.FACE_REGULAR, size_pt: 0.0, align: .Left, explicit_face: true },
+    })
+    let red_tag_st = v.style(ui.Style {
+        bg: .Some(c_red()),
+        corners: .Capsule,
+        color: .Some(c_white()),
+        pad: ui.Insets.xy(8.0, 3.0),
+        font: ui.Font { scale: 0.72, face: ui.FACE_BOLD, size_pt: 0.0, align: .Center, explicit_face: true },
+    })
+
+    // Spring-animated RPM sweep bar for Ferrari ignition feel
+    let rpm_spring = ui.motion.Token {
+        enter: ui.motion.Spring { duration: 0.35, bounce: 0.22 },
+        exit: ui.motion.Spring { duration: 0.25, bounce: 0.0 },
+    }
+    let rpm_anim = v.spring("rpm", s.rpm_target, rpm_spring)
+
+    v.col("root", ui.Box { h: .Fill, gap: 14.0, style: root_st }) { mut v =>
+        // Header Telemetry Bar
+        v.row("header", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+            v.col("brand", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                v.row("brand_row", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    v.text("logo_title", "BLOODWHITE", title_st)
+                    v.text("scuderia_badge", "V12", red_tag_st)
+                }
+                v.text("subtitle", "Sovereign Cleaner & Native Updater • ${bloodwhite.platform.os_name(s.os)}", sub_st)
+            }
+            v.button_styled("btn_mute", if s.muted { "MUTED" } else { "AUDIO" }, pill_st, .ToggleMute)
+            v.button_styled("btn_companion", if s.companion_open { "PHONE: ON" } else { "PHONE" }, pill_st, .ToggleCompanion)
+            v.button_styled("btn_ver", s.self_update_msg, pill_st, .CheckSelfUpdate)
+        }
+
+        // RPM Telemetry Strip
+        v.col("rpm_strip", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            let track_st = v.style(ui.Style { bg: .Some(c_surface()), radius: 3.0 })
+            let fill_w = 24.0 + rpm_anim * 620.0
+            let bar_st = v.style(ui.Style {
+                bg: .Some(c_red()),
+                gradient: .Some(ui.Gradient { r#from: c_red_lo(), to: c_red_hi(), vertical: false, rim_alpha: 0.4 }),
+                radius: 3.0,
+            })
+            v.row("rpm_track", ui.Box { w: .Fill, h: .Fixed(4.0), style: track_st }) { mut v =>
+                v.rect("rpm_fill", ui.Box { w: .Fixed(fill_w), h: .Fixed(4.0), style: bar_st })
+            }
+        }
+
+        // Companion Info Banner (when toggled)
+        if s.companion_open {
+            let comp_st = v.style(ui.Style {
+                bg: .Some(c_surface()),
+                border: .Some(c_red()),
+                border_w: 1.0,
+                radius: 10.0,
+                pad: ui.Insets.xy(14.0, 10.0),
+                fade_enter: true,
+                fade_exit: true,
+            })
+            v.row("companion_bar", ui.Box { w: .Fill, align: .Center, gap: 10.0, style: comp_st }) { mut v =>
+                v.text("comp_txt", "Mobile Companion ready at http://0.0.0.0:7878  •  PIN: ${s.companion_pin}", sub_st)
+            }
+        }
+
+        // Dual Hero Ignition Deck
+        v.row("ignition_deck", ui.Box { w: .Fill, gap: 14.0 }) { mut v =>
+            // Card 1: ENGINE START CLEAN (Rosso Corsa Red Hero)
+            let clean_btn_st = v.style(ui.Style {
+                bg: .Some(c_red()),
+                hover_bg: .Some(c_red_hi()),
+                pressed_bg: .Some(c_red_lo()),
+                border: .Some(c_white()),
+                border_w: 1.5,
+                corners: .Capsule,
+                color: .Some(c_white()),
+                shadow_blur: 16.0,
+                shadow_alpha: 0.35,
+                pad: ui.Insets.xy(18.0, 14.0),
+                font: ui.Font { scale: 1.05, face: ui.FACE_BOLD, size_pt: 0.0, align: .Center, explicit_face: true },
+            })
+            v.col("card_clean", ui.Box { w: .Fill, gap: 8.0, style: card_st }) { mut v =>
+                v.text("clean_hdr", "SAFE SYSTEM PURGE", v.style(ui.Style {
+                    color: .Some(c_white()),
+                    font: ui.Font { scale: 1.05, face: ui.FACE_BOLD, size_pt: 0.0, align: .Left, explicit_face: true },
+                }))
+                v.text("clean_sub", "Sweeps OS & dev caches. Browser logins untouched.", sub_st)
+                v.text("clean_stat", "Status: ${s.freed_label}", v.style(ui.Style {
+                    color: .Some(c_red_hi()),
+                    font: ui.Font { scale: 0.9, face: ui.FACE_MONO, size_pt: 0.0, align: .Left, explicit_face: true },
+                }))
+                v.button_styled("ignite_clean", "ENGINE START  •  CLEAN", clean_btn_st, .IgniteClean)
+            }
+
+            // Card 2: ENGINE START UPDATE (Carbon-Steel + Rosso Rim)
+            let upd_btn_st = v.style(ui.Style {
+                bg: .Some(c_surface()),
+                hover_bg: .Some(c_red()),
+                pressed_bg: .Some(c_red_lo()),
+                border: .Some(c_red()),
+                border_w: 1.5,
+                corners: .Capsule,
+                color: .Some(c_white()),
+                pad: ui.Insets.xy(18.0, 14.0),
+                font: ui.Font { scale: 1.05, face: ui.FACE_BOLD, size_pt: 0.0, align: .Center, explicit_face: true },
+            })
+            v.col("card_update", ui.Box { w: .Fill, gap: 8.0, style: card_st }) { mut v =>
+                v.text("upd_hdr", "NATIVE APP UPDATER", v.style(ui.Style {
+                    color: .Some(c_white()),
+                    font: ui.Font { scale: 1.05, face: ui.FACE_BOLD, size_pt: 0.0, align: .Left, explicit_face: true },
+                }))
+                v.text("upd_sub", "Drives Winget, Homebrew, Flatpak & distro packages.", sub_st)
+                v.text("upd_stat", "Queue: ${s.update_status}", v.style(ui.Style {
+                    color: .Some(c_white()),
+                    font: ui.Font { scale: 0.9, face: ui.FACE_MONO, size_pt: 0.0, align: .Left, explicit_face: true },
+                }))
+                v.button_styled("ignite_update", "ENGINE START  •  UPDATE", upd_btn_st, .IgniteUpdate)
+            }
+        }
+
+        // Expandable Cockpit Drawer Controls
+        v.row("drawer_controls", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+            v.button_styled("btn_drawer", if s.drawer_open { "HIDE CATEGORIES ▲" } else { "WHAT TO CLEAN (10) ▼" }, pill_st, .ToggleDrawer)
+            v.button_styled("btn_scan", "SCAN SIZES", pill_st, .ScanSizes)
+            if s.drawer_open {
+                v.button_styled("btn_safe", "SELECT SAFE", pill_st, .SelectAllSafe)
+                v.button_styled("btn_clear", "CLEAR", pill_st, .ClearAllCategories)
+            }
+        }
+
+        // Expandable Category Checklist (matching Linux reference screenshot)
+        if s.drawer_open {
+            let list_st = v.style(ui.Style {
+                bg: .Some(c_card()),
+                border: .Some(c_border()),
+                border_w: 1.0,
+                radius: 12.0,
+                pad: ui.Insets.all(10.0),
+                fade_enter: true,
+                fade_exit: true,
+            })
+            v.scroll("cat_scroll", ui.Box { w: .Fill, h: .Fixed(190.0), gap: 6.0, style: list_st }) { mut v =>
+                for cat in s.categories {
+                    let row_st = v.style(ui.Style {
+                        bg: .Some(c_surface()),
+                        radius: 8.0,
+                        pad: ui.Insets.xy(10.0, 6.0),
+                    })
+                    let idx = cat.index
+                    v.row("cat_row_${idx}", ui.Box { w: .Fill, align: .Center, gap: 10.0, style: row_st }) { mut v =>
+                        let mark = if cat.enabled { "[x]" } else { "[ ]" }
+                        v.button_styled("chk_${idx}", mark, pill_st, .ToggleCategory(idx))
+                        v.col("cat_info", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                            v.row("cat_title_row", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                                v.text("ct_${idx}", cat.title, v.style(ui.Style {
+                                    color: .Some(c_white()),
+                                    font: ui.Font { scale: 0.9, face: ui.FACE_SEMIBOLD, size_pt: 0.0, align: .Left, explicit_face: true },
+                                }))
+                                if cat.locked {
+                                    v.text("lk_${idx}", "LOCKED", v.style(ui.Style {
+                                        color: .Some(c_muted()),
+                                        font: ui.Font { scale: 0.72, face: ui.FACE_BOLD, size_pt: 0.0, align: .Left, explicit_face: true },
+                                    }))
+                                }
+                                if cat.check_first {
+                                    v.text("cf_${idx}", "• check first", v.style(ui.Style {
+                                        color: .Some(c_amber()),
+                                        font: ui.Font { scale: 0.75, face: ui.FACE_SEMIBOLD, size_pt: 0.0, align: .Left, explicit_face: true },
+                                    }))
+                                }
+                            }
+                            v.text("cs_${idx}", cat.subtitle, sub_st)
+                        }
+                        v.text("sz_${idx}", bloodwhite.cleaner.format_bytes(cat.scanned_bytes), v.style(ui.Style {
+                            color: .Some(c_white()),
+                            font: ui.Font { scale: 0.85, face: ui.FACE_MONO, size_pt: 0.0, align: .Right, explicit_face: true },
+                        }))
+                    }
+                }
+            }
+        }
+
+        // Live Telemetry Console
+        let console_st = v.style(ui.Style {
+            bg: .Some(ui.Color { r: 0.035, g: 0.043, b: 0.055, a: 1.0 }),
+            border: .Some(c_border()),
+            border_w: 1.0,
+            radius: 10.0,
+            pad: ui.Insets.all(12.0),
+        })
+        let mono_st = v.style(ui.Style {
+            color: .Some(c_muted()),
+            font: ui.Font { scale: 0.82, face: ui.FACE_MONO, size_pt: 0.0, align: .Left, explicit_face: true },
+        })
+        v.scroll("console_scroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0, style: console_st }) { mut v =>
+            for i in 0..s.logs.len() {
+                v.text("log_${i}", s.logs[i], mono_st)
+            }
+        }
+    }
+}
+
+pub fn on(mut s: CockpitState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    match move msg {
+        .ToggleDrawer => s.drawer_open = !s.drawer_open
+        .ToggleMute => s.muted = !s.muted
+        .ToggleCompanion => {
+            s.companion_open = !s.companion_open
+            if s.companion_open {
+                s.logs.push("[COMPANION] Local Mobile Web bridge enabled on :7878 (PIN ${s.companion_pin})")
+            }
+        }
+        .ToggleCategory(idx) => {
+            if idx < s.categories.len() {
+                s.categories[idx].enabled = !s.categories[idx].enabled
+            }
+        }
+        .SelectAllSafe => {
+            for i in 0..s.categories.len() {
+                s.categories[i].enabled = !s.categories[i].locked && !s.categories[i].check_first
+            }
+            s.logs.push("[SELECTION] Selected all safe, unlocked categories.")
+        }
+        .ClearAllCategories => {
+            for i in 0..s.categories.len() {
+                s.categories[i].enabled = false
+            }
+            s.logs.push("[SELECTION] Cleared all categories.")
+        }
+        .ScanSizes => {
+            s.rpm_target = 0.65
+            let summary = bloodwhite.cleaner.scan_all_categories(mut s.categories, s.os, s.home, s.tmp, false)
+            s.logs.push("[SCAN] Safe: ${bloodwhite.cleaner.format_bytes(summary.safe_bytes)} • Locked: ${bloodwhite.cleaner.format_bytes(summary.locked_bytes)}")
+            s.rpm_target = 0.18
+        }
+        .IgniteClean => {
+            s.busy = true
+            s.rpm_target = 1.0
+            bloodwhite.sound.play_ignition(s.muted)
+            let res = bloodwhite.cleaner.clean_selected_categories(s.categories, s.os, s.home, s.tmp, false, false)
+            for line in res.logs {
+                s.logs.push(line.clone())
+            }
+            s.freed_label = "${bloodwhite.cleaner.format_bytes(res.freed_bytes)} freed"
+            s.logs.push("[IGNITION CLEAN] Removed ${res.files_removed} items (${s.freed_label}), protected ${res.skipped_protected} browser/key entries.")
+            s.busy = false
+            s.rpm_target = 0.15
+        }
+        .IgniteUpdate => {
+            s.busy = true
+            s.rpm_target = 1.0
+            bloodwhite.sound.play_ignition(s.muted)
+            let plan = bloodwhite.updater.build_update_plan(s.os, "", false)
+            let summary = bloodwhite.updater.run_update_plan(plan, false, false)
+            s.update_status = "${summary.steps_succeeded}/${summary.steps_run} ok"
+            for line in summary.logs {
+                s.logs.push(line.clone())
+            }
+            s.logs.push("[IGNITION UPDATE] Complete (${s.update_status}).")
+            s.busy = false
+            s.rpm_target = 0.15
+        }
+        .CheckSelfUpdate => {
+            s.logs.push("[RELEASE] Current version v${APP_VERSION} • github.com/Vassity/BloodWhite")
+        }
+    }
+}
+
+test "initial_state populates 10 categories" {
+    let s = initial_state(.Linux, "/home/test", "/tmp")
+    assert s.categories.len() == 10
+    assert !s.drawer_open
+    assert !s.muted
+}

@@ -1,0 +1,48 @@
+namespace bloodwhite.json
+
+/// Escapes a UTF-8 string for safe inclusion inside a JSON string literal.
+pub fn escape(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len() + 8)
+    for i in 0..s.len() {
+        let ch = s.byte(i)
+        if ch == 34 { // '"'
+            out.push_str("\\\"")
+        } else if ch == 92 { // '\'
+            out.push_str("\\\\")
+        } else if ch == 10 { // '\n'
+            out.push_str("\\n")
+        } else if ch == 13 { // '\r'
+            out.push_str("\\r")
+        } else if ch == 9 { // '\t'
+            out.push_str("\\t")
+        } else if ch < 32 {
+            // Strip/replace remaining ASCII control characters safely
+            out.push_byte(32)
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => "" }
+}
+
+/// Wraps an already-escaped value in JSON double quotes.
+pub fn q(s: str) -> str {
+    "\"${escape(s)}\""
+}
+
+/// Writes a single NDJSON line to stdout.
+pub fn emit_line(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(line)?
+    std.sys.Stdio.write_out("\n")?
+}
+
+test "escape handles quotes, backslashes, newlines, and tabs" {
+    assert escape("plain") == "plain"
+    assert escape("C:\\Windows\\Temp") == "C:\\\\Windows\\\\Temp"
+    assert escape("say \"hi\"") == "say \\\"hi\\\""
+    assert escape("a\nb\tc\rd") == "a\\nb\\tc\\rd"
+}
+
+test "q wraps escaped string in double quotes" {
+    assert q("hello \"world\"") == "\"hello \\\"world\\\"\""
+}

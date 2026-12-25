@@ -1,0 +1,287 @@
+namespace bloodwhite.memory
+
+/// System RAM and Swap summary in bytes.
+pub struct MemStats {
+    pub total_bytes: u64,
+    pub available_bytes: u64,
+    pub used_bytes: u64,
+    pub cache_bytes: u64,
+    pub swap_total_bytes: u64,
+    pub swap_used_bytes: u64,
+    pub ram_percent: u64,
+}
+
+/// Running application grouped across its child processes.
+pub struct AppGroup {
+    pub name: str,
+    pub process_count: u64,
+    pub rss_bytes: u64,
+    pub protected: bool,
+    pub sample_pid: u64,
+}
+
+/// A finished ("zombie") process waiting on its parent app.
+pub struct ZombieProc {
+    pub pid: u64,
+    pub name: str,
+}
+
+/// Parses a single `/proc/meminfo` line like `MemTotal:       32694352 kB` into bytes.
+pub fn parse_meminfo_kb(line: str, key: str) -> Option<u64> {
+    if !line.starts_with(key) {
+        return .None
+    }
+    let rest = line[key.len()..line.len()].trim()
+    let parts = rest.split(" ")
+    if parts.len() == 0 {
+        return .None
+    }
+    let num_str = parts[0].trim()
+    let kb = std.num.parse_u64(num_str) catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    }
+    .Some(kb * 1024)
+}
+
+/// Parses `/proc/meminfo` text into `MemStats`.
+pub fn parse_meminfo(text: str) -> MemStats {
+    let total: u64 = 0
+    let avail: u64 = 0
+    let free_b: u64 = 0
+    let buffers: u64 = 0
+    let cached: u64 = 0
+    let swap_total: u64 = 0
+    let swap_free: u64 = 0
+    for line in text.lines() {
+        if parse_meminfo_kb(line, "MemTotal:") is .Some(v) { total = v }
+        else if parse_meminfo_kb(line, "MemAvailable:") is .Some(v) { avail = v }
+        else if parse_meminfo_kb(line, "MemFree:") is .Some(v) { free_b = v }
+        else if parse_meminfo_kb(line, "Buffers:") is .Some(v) { buffers = v }
+        else if parse_meminfo_kb(line, "Cached:") is .Some(v) { cached = v }
+        else if parse_meminfo_kb(line, "SwapTotal:") is .Some(v) { swap_total = v }
+        else if parse_meminfo_kb(line, "SwapFree:") is .Some(v) { swap_free = v }
+    }
+    let eff_avail = if avail > 0 { avail } else { free_b }
+    let used = if total > eff_avail { total - eff_avail } else { 0 }
+    let cache = buffers + cached
+    let swap_used = if swap_total > swap_free { swap_total - swap_free } else { 0 }
+    let pct = if total > 0 { (used * 100) / total } else { 0 }
+    MemStats {
+        total_bytes: total,
+        available_bytes: eff_avail,
+        used_bytes: used,
+        cache_bytes: cache,
+        swap_total_bytes: swap_total,
+        swap_used_bytes: swap_used,
+        ram_percent: pct,
+    }
+}
+
+/// Reads live memory telemetry from `/proc/meminfo` on Linux.
+pub fn read_mem_stats() -> MemStats needs { std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text("/proc/meminfo")? } catch {
+        std.sys.IoError { .. } => ""
+        std.Malformed { .. } => ""
+    }
+    parse_meminfo(text)
+}
+
+/// Returns true when a process name belongs to the OS or desktop session and must never be closed by the user.
+pub fn is_protected_process(name: str) -> bool {
+    let low = bloodwhite.cleaner.ascii_lower(name)
+    let protected: [str; 26] = [
+        "systemd", "init", "kthreadd", "start-hyprland", "hyprland",
+        "sway", "gnome-shell", "plasmashell", "pipewire", "pipewire-pulse",
+        "wireplumber", "dbus-daemon", "dbus-broker", "polkitd", "sddm",
+        "gdm", "xorg", "xwayland", "networkmanager", "bluetoothd",
+        "udevd", "journald", "logind", "seatd", "xdg-desktop-por", "bloodwhite"
+    ]
+    for p in protected {
+        if low == p || low.starts_with("systemd-") || low.starts_with("kworker") {
+            return true
+        }
+    }
+    false
+}
+
+/// Parses `ps -eo pid,stat,rss,comm --no-headers` output into grouped apps and zombie processes.
+pub fn parse_ps_output(text: str) -> (Vec<AppGroup>, Vec<ZombieProc>) {
+    let groups: Vec<AppGroup> = []
+    let zombies: Vec<ZombieProc> = []
+    let idx_map: Map<str, u64> = Map.new()
+
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() {
+            continue
+        }
+        // Collapse repeated spaces manually
+        let tokens: Vec<str> = []
+        for raw_tok in trimmed.split(" ") {
+            let tok = raw_tok.trim()
+            if !tok.is_empty() {
+                tokens.push(tok.clone())
+            }
+        }
+        if tokens.len() < 4 {
+            continue
+        }
+        let pid = std.num.parse_u64(tokens[0]) catch {
+            std.Malformed { .. } => continue
+            std.Overflow { .. } => continue
+        }
+        let stat = tokens[1]
+        let rss_kb = std.num.parse_u64(tokens[2]) catch {
+            std.Malformed { .. } => continue
+            std.Overflow { .. } => continue
+        }
+        let name = tokens[3].clone()
+        if stat.starts_with("Z") {
+            zombies.push(ZombieProc { pid: pid, name: move name })
+            continue
+        }
+        if rss_kb == 0 {
+            continue
+        }
+        let bytes = rss_kb * 1024
+        let existing = idx_map.lookup(name)
+        match existing {
+            .Some(pos) => {
+                groups[pos].process_count += 1
+                groups[pos].rss_bytes += bytes
+            }
+            .None => {
+                let pos = groups.len()
+                let is_prot = is_protected_process(name)
+                idx_map.insert(name.clone(), pos)
+                groups.push(AppGroup {
+                    name: move name,
+                    process_count: 1,
+                    rss_bytes: bytes,
+                    protected: is_prot,
+                    sample_pid: pid,
+                })
+            }
+        }
+    }
+
+    // Sort groups descending by RSS using simple selection/bubble pass (usually <150 entries)
+    let n = groups.len()
+    for i in 0..n {
+        let best = i
+        for j in (i + 1)..n {
+            if groups[j].rss_bytes > groups[best].rss_bytes {
+                best = j
+            }
+        }
+        if best != i {
+            let tmp_name = groups[i].name.clone()
+            let tmp_cnt = groups[i].process_count
+            let tmp_rss = groups[i].rss_bytes
+            let tmp_prot = groups[i].protected
+            let tmp_pid = groups[i].sample_pid
+
+            groups[i].name = groups[best].name.clone()
+            groups[i].process_count = groups[best].process_count
+            groups[i].rss_bytes = groups[best].rss_bytes
+            groups[i].protected = groups[best].protected
+            groups[i].sample_pid = groups[best].sample_pid
+
+            groups[best].name = move tmp_name
+            groups[best].process_count = tmp_cnt
+            groups[best].rss_bytes = tmp_rss
+            groups[best].protected = tmp_prot
+            groups[best].sample_pid = tmp_pid
+        }
+    }
+
+    (move groups, move zombies)
+}
+
+/// Lists running applications (grouped) and zombie processes on Linux/macOS.
+pub fn list_running_apps() -> (Vec<AppGroup>, Vec<ZombieProc>) needs { std.sys.Process } {
+    let cmd = std.sys.Command {
+        program: "ps",
+        args: ["-eo", "pid,stat,rss,comm", "--no-headers"],
+        cwd: "",
+        env: .None,
+        stdout: .Capture,
+        stderr: .Capture,
+        timeout_ns: 10000000000,
+        raw_win_args: .None,
+    }
+    let text = try {
+        let out = std.sys.Process.run_status(cmd)?
+        out.stdout
+    } catch {
+        std.sys.IoError { .. } => ""
+    }
+    parse_ps_output(text)
+}
+
+/// Safely closes (`SIGTERM`) or force-closes (`SIGKILL`) all non-protected processes matching `app_name`.
+pub fn close_app(app_name: str, force: bool) -> (bool, str) needs { std.sys.Process } {
+    if app_name.is_empty() {
+        return (false, "Missing app name")
+    }
+    if is_protected_process(app_name) {
+        return (false, "This is part of your system or desktop session and cannot be closed here.")
+    }
+    let sig = if force { "-9" } else { "-15" }
+    let cmd = std.sys.Command {
+        program: "pkill",
+        args: [sig, "-x", app_name.clone()],
+        cwd: "",
+        env: .None,
+        stdout: .Capture,
+        stderr: .Capture,
+        timeout_ns: 10000000000,
+        raw_win_args: .None,
+    }
+    try {
+        let out = std.sys.Process.run_status(cmd)?
+        if bloodwhite.updater.exit_is_ok(out.status) {
+            let msg = if force { "Force closed ${app_name}" } else { "Closed ${app_name}" }
+            (true, msg)
+        } else {
+            (false, "${app_name} was not running or could not be closed")
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => (false, "Could not close ${app_name}: ${kind}")
+    }
+}
+
+test "parse_meminfo calculates used, available, cache, and percent" {
+    let sample = "MemTotal:       32000000 kB\nMemFree:         7000000 kB\nMemAvailable:   19000000 kB\nBuffers:          100000 kB\nCached:         12000000 kB\nSwapTotal:       4000000 kB\nSwapFree:        3000000 kB\n"
+    let m = parse_meminfo(sample)
+    assert m.total_bytes == 32000000 * 1024
+    assert m.available_bytes == 19000000 * 1024
+    assert m.used_bytes == 13000000 * 1024
+    assert m.cache_bytes == 12100000 * 1024
+    assert m.swap_used_bytes == 1000000 * 1024
+    assert m.ram_percent == 40
+}
+
+test "parse_ps_output groups apps, sorts descending, and catches zombies" {
+    let sample = "  100 Ss  500000 firefox\n  101 S   300000 firefox\n  200 Ss  120000 foot\n  300 Z        0 bwrap\n  400 Ss   80000 pipewire\n"
+    let (groups, zombies) = parse_ps_output(sample)
+    assert groups.len() == 3
+    assert groups[0].name == "firefox"
+    assert groups[0].process_count == 2
+    assert groups[0].rss_bytes == 800000 * 1024
+    assert !groups[0].protected
+    assert groups[2].name == "pipewire"
+    assert groups[2].protected
+    assert zombies.len() == 1
+    assert zombies[0].name == "bwrap"
+    assert zombies[0].pid == 300
+}
+
+test "protected process guard blocks closing system services" {
+    assert is_protected_process("pipewire")
+    assert is_protected_process("start-hyprland")
+    assert is_protected_process("systemd")
+    assert is_protected_process("bloodwhite-engine") || is_protected_process("bloodwhite")
+    assert !is_protected_process("firefox")
+}

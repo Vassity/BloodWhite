@@ -1,0 +1,8 @@
+dist/
+target/
+.blood/
+__pycache__/
+*.pyc
+*.wav
+*.o
+*.d

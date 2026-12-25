@@ -1,0 +1,776 @@
+namespace bloodwhite.cleaner
+
+/// Identifies a granular cleanup category across Linux, macOS, and Windows.
+@derive(Copy, Eq, Hash)
+pub enum CategoryId {
+    UserCaches,
+    DeveloperCaches,
+    BuildCaches,
+    ModelsAndBrowsers,
+    TrashBins,
+    PackageCache,
+    SystemLogs,
+    CrashReports,
+    OrphanPackages,
+    OldSnapshots,
+}
+
+/// Metadata and scan state for a single cleanup category shown in the cockpit.
+pub struct CleanCategory {
+    pub id: CategoryId,
+    pub index: u64,
+    pub slug: str,
+    pub title: str,
+    pub subtitle: str,
+    pub locked: bool,
+    pub check_first: bool,
+    pub enabled: bool,
+    pub scanned_bytes: u64,
+    pub item_count: u64,
+    pub protected_count: u64,
+}
+
+/// A single inspected file or directory entry inside a category.
+pub struct InspectItem {
+    pub name: str,
+    pub path: str,
+    pub bytes: u64,
+    pub is_dir: bool,
+    pub status: str, // "safe" | "protected" | "runtime" | "other_category" | "locked"
+}
+
+/// Aggregate result returned after a safe cleanup pass.
+pub struct CleanResult {
+    pub freed_bytes: u64,
+    pub files_removed: u64,
+    pub skipped_protected: u64,
+    pub skipped_runtime: u64,
+    pub skipped_locked: u64,
+    pub skipped_error: u64,
+    pub logs: Vec<str>,
+}
+
+/// Summary totals produced by scanning all categories.
+pub struct ScanSummary {
+    pub total_bytes: u64,
+    pub safe_bytes: u64,
+    pub locked_bytes: u64,
+    pub protected_count: u64,
+    pub total_items: u64,
+}
+
+/// Returns the stable CLI/JSON slug for a category.
+pub fn category_slug(id: CategoryId) -> str {
+    match id {
+        .UserCaches => "user_caches"
+        .DeveloperCaches => "developer_caches"
+        .BuildCaches => "build_caches"
+        .ModelsAndBrowsers => "models_and_browsers"
+        .TrashBins => "trash_bins"
+        .PackageCache => "package_cache"
+        .SystemLogs => "system_logs"
+        .CrashReports => "crash_reports"
+        .OrphanPackages => "orphan_packages"
+        .OldSnapshots => "old_snapshots"
+    }
+}
+
+/// Parses a comma-separated list of category slugs into an enabled-flag check.
+pub fn slug_in_csv(slug: str, csv: str) -> bool {
+    if csv.is_empty() {
+        return false
+    }
+    let parts = csv.split(",")
+    for p in parts {
+        if p.trim() == slug {
+            return true
+        }
+    }
+    false
+}
+
+/// Lowercases ASCII letters without allocating intermediate strings.
+pub fn ascii_lower(s: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let ch = s.byte(i)
+        if ch >= 65 && ch <= 90 {
+            b.push_byte(ch + 32)
+        } else {
+            b.push_byte(ch)
+        }
+    }
+    b.to_str() catch { std.Malformed { .. } => s.clone() }
+}
+
+/// Returns true when a file or folder name matches a protected browser, credential, or config keyword.
+pub fn is_protected_name(name: str) -> bool {
+    let low = ascii_lower(name)
+    let keywords: [str; 15] = [
+        "google-chrome", "chromium", "firefox", "brave", "edge",
+        "safari", ".ssh", ".gnupg", ".config", "passwords",
+        "autofill", "keychain", "wallet", "cookies", "login"
+    ]
+    for kw in keywords {
+        if low.contains(kw) {
+            return true
+        }
+    }
+    false
+}
+
+/// Returns true when an entry in `/tmp` or `/var/tmp` belongs to an active desktop/system runtime.
+pub fn is_runtime_temp_name(name: str) -> bool {
+    let low = ascii_lower(name)
+    if low == ".x11-unix" || low == ".ice-unix" || low == ".xim-unix" || low == ".font-unix" || low == ".test-unix" {
+        return true
+    }
+    if low.starts_with("systemd-private-") || low.starts_with("dbus-") || low.starts_with("wayland-") || low.starts_with("pulse-") || low.starts_with("hypr") || low.starts_with("ssh-") || low.starts_with("sddm-") || low.starts_with("gdm-") || low.starts_with("xauth_") {
+        return true
+    }
+    if low.contains(".lock") || low.ends_with(".sock") || low.ends_with(".pid") {
+        return true
+    }
+    false
+}
+
+/// Returns true when a child inside `~/.cache` is owned by a separate category (Developer, Build, or Models & Browsers).
+/// This guarantees unchecking Developer Caches or Models & Browsers actually protects them when User Caches runs.
+pub fn is_owned_by_other_category(parent_dir: str, child_name: str) -> bool {
+    let p_low = ascii_lower(parent_dir)
+    if !p_low.ends_with("/.cache") {
+        return false
+    }
+    let c_low = ascii_lower(child_name)
+    let reserved: [str; 13] = [
+        "yay", "paru", "pip", "uv", "go-build", "yarn",
+        "pnpm", "bun", "huggingface", "ms-playwright",
+        "puppeteer", "electron", "blood"
+    ]
+    for r in reserved {
+        if c_low == r || c_low == "cypress" {
+            return true
+        }
+    }
+    false
+}
+
+/// Returns the default 10-category cleanup matrix tailored to the given operating system.
+pub fn default_categories(os: bloodwhite.platform.OsKind) -> Vec<CleanCategory> {
+    let cats: Vec<CleanCategory> = []
+    cats.push(CleanCategory {
+        id: .UserCaches,
+        index: 0,
+        slug: "user_caches",
+        title: "Temp & App Junk",
+        subtitle: match os {
+            .Windows => "Leftover temp files apps no longer need. Safe to remove."
+            .MacOS => "Leftover app caches in ~/Library/Caches. Safe to remove."
+            .Linux => "Leftover app caches, thumbnails & shaders. Safe to remove."
+        },
+        locked: false,
+        check_first: false,
+        enabled: true,
+        scanned_bytes: 0,
+        item_count: 0,
+        protected_count: 0,
+    })
+    cats.push(CleanCategory {
+        id: .DeveloperCaches,
+        index: 1,
+        slug: "developer_caches",
+        title: "Coding Tool Caches",
+        subtitle: "Downloads from npm, pnpm, pip, uv, Go, Cargo & Gradle.",
+        locked: false,
+        check_first: false,
+        enabled: false,
+        scanned_bytes: 0,
+        item_count: 0,
+        protected_count: 0,
+    })
+    cats.push(CleanCategory {
+        id: .BuildCaches,
+        index: 2,
+        slug: "build_caches",
+        title: match os {
+            .MacOS => "Homebrew Download Cache"
+            .Windows => "Old App Setup Files"
+            .Linux => "Old App Setup Files"
+        },
+        subtitle: match os {
+            .MacOS => "Leftover download files kept by Homebrew."
+            .Windows => "Leftover Windows installer & WinGet temp files."
+            .Linux => "Leftover build files from installing apps (yay & paru)."
+        },
+        locked: false,
+        check_first: false,
+        enabled: true,
+        scanned_bytes: 0,
+        item_count: 0,
+        protected_count: 0,
+    })
+    cats.push(CleanCategory {
+        id: .ModelsAndBrowsers,
+        index: 3,
+        slug: "models_and_browsers",
+        title: "Big AI Models & Browsers",
+        subtitle: "Large downloads (Hugging Face, Playwright, Electron). Review before removing.",
+        locked: false,
+        check_first: true,
+        enabled: false,
+        scanned_bytes: 0,
+        item_count: 0,
+        protected_count: 0,
+    })
+    cats.push(CleanCategory {
+        id: .TrashBins,
+        index: 4,
+        slug: "trash_bins",
+        title: "Recycle Bin / Trash",
+        subtitle: "Files you already deleted and moved to Trash.",
+        locked: false,
+        check_first: false,
+        enabled: true,
+        scanned_bytes: 0,
+        item_count: 0,
+        protected_count: 0,
+    })
+    cats.push(CleanCategory {
+        id: .PackageCache,
+        index: 5,
+        slug: "package_cache",
+        title: "Old App Installers",
+        subtitle: match os {
+            .MacOS => "Old Homebrew & system downloads (needs password)."
+            .Windows => "Old Windows Update downloads (needs admin)."
+            .Linux => "Old downloaded installers in system folder (needs password)."
+        },
+        locked: true,
+        check_first: false,
+        enabled: false,
+        scanned_bytes: 0,
+        item_count: 0,
+        protected_count: 0,
+    })
+    cats.push(CleanCategory {
+        id: .SystemLogs,
+        index: 6,
+        slug: "system_logs",
+        title: "Old System Logs",
+        subtitle: match os {
+            .MacOS => "Old diagnostic reports (needs password)."
+            .Windows => "Old Windows temp & log files (needs admin)."
+            .Linux => "Old background activity logs (needs password)."
+        },
+        locked: true,
+        check_first: false,
+        enabled: false,
+        scanned_bytes: 0,
+        item_count: 0,
+        protected_count: 0,
+    })
+    cats.push(CleanCategory {
+        id: .CrashReports,
+        index: 7,
+        slug: "crash_reports",
+        title: "Crash Reports",
+        subtitle: match os {
+            .MacOS => "Old app crash logs (needs password)."
+            .Windows => "Old Windows crash dumps (needs admin)."
+            .Linux => "Old app crash dumps (needs password)."
+        },
+        locked: true,
+        check_first: false,
+        enabled: false,
+        scanned_bytes: 0,
+        item_count: 0,
+        protected_count: 0,
+    })
+    cats.push(CleanCategory {
+        id: .OrphanPackages,
+        index: 8,
+        slug: "orphan_packages",
+        title: "Unused Helper Apps",
+        subtitle: "Leftover dependencies nothing uses anymore (needs password).",
+        locked: true,
+        check_first: true,
+        enabled: false,
+        scanned_bytes: 0,
+        item_count: 0,
+        protected_count: 0,
+    })
+    cats.push(CleanCategory {
+        id: .OldSnapshots,
+        index: 9,
+        slug: "old_snapshots",
+        title: "Old Backup Snapshots",
+        subtitle: "Older system restore points (needs password — review first).",
+        locked: true,
+        check_first: true,
+        enabled: false,
+        scanned_bytes: 0,
+        item_count: 0,
+        protected_count: 0,
+    })
+    cats
+}
+
+/// Applies a CSV category selection override to `cats`.
+pub fn apply_category_selection(mut cats: Vec<CleanCategory>, csv: str) {
+    if csv.is_empty() {
+        return
+    }
+    for i in 0..cats.len() {
+        cats[i].enabled = slug_in_csv(cats[i].slug, csv)
+    }
+}
+
+/// Resolves the filesystem paths associated with a cleanup category on the given OS.
+pub fn category_paths(id: CategoryId, os: bloodwhite.platform.OsKind, home: str, tmp: str) -> Vec<str> {
+    let paths: Vec<str> = []
+    match id {
+        .UserCaches => {
+            match os {
+                .Linux => {
+                    paths.push("$home/.cache")
+                    paths.push("/tmp")
+                    paths.push("/var/tmp")
+                }
+                .MacOS => {
+                    paths.push("$home/Library/Caches")
+                    paths.push("/tmp")
+                    paths.push("/private/var/tmp")
+                }
+                .Windows => {
+                    paths.push(tmp.clone())
+                    paths.push("$home/AppData/Local/Temp")
+                    paths.push("$home/AppData/Local/Microsoft/Windows/INetCache")
+                }
+            }
+        }
+        .DeveloperCaches => {
+            paths.push("$home/.npm")
+            paths.push("$home/.pnpm-store")
+            paths.push("$home/.cache/pip")
+            paths.push("$home/.cache/uv")
+            paths.push("$home/.cache/go-build")
+            paths.push("$home/.cargo/registry/cache")
+            paths.push("$home/.gradle/caches")
+        }
+        .BuildCaches => {
+            match os {
+                .Linux => {
+                    paths.push("$home/.cache/yay")
+                    paths.push("$home/.cache/paru")
+                }
+                .MacOS => paths.push("$home/Library/Caches/Homebrew")
+                .Windows => paths.push("$home/AppData/Local/Packages/Microsoft.DesktopAppInstaller_8wekyb3d8bbwe/LocalState/Temp")
+            }
+        }
+        .ModelsAndBrowsers => {
+            paths.push("$home/.cache/huggingface")
+            paths.push("$home/.cache/ms-playwright")
+            paths.push("$home/.cache/puppeteer")
+            paths.push("$home/.cache/Cypress")
+            paths.push("$home/.cache/electron")
+        }
+        .TrashBins => {
+            match os {
+                .Linux => paths.push("$home/.local/share/Trash/files")
+                .MacOS => paths.push("$home/.Trash")
+                .Windows => paths.push("C:/$$Recycle.Bin")
+            }
+        }
+        .PackageCache => {
+            match os {
+                .Linux => paths.push("/var/cache/pacman/pkg")
+                .MacOS => paths.push("/Library/Caches/Homebrew")
+                .Windows => paths.push("C:/Windows/SoftwareDistribution/Download")
+            }
+        }
+        .SystemLogs => {
+            match os {
+                .Linux => paths.push("/var/log/journal")
+                .MacOS => paths.push("$home/Library/Logs/DiagnosticReports")
+                .Windows => paths.push("C:/Windows/Temp")
+            }
+        }
+        .CrashReports => {
+            match os {
+                .Linux => paths.push("/var/lib/systemd/coredump")
+                .MacOS => paths.push("$home/Library/Logs/CrashReporter")
+                .Windows => paths.push("$home/AppData/Local/CrashDumps")
+            }
+        }
+        .OrphanPackages => {}
+        .OldSnapshots => {}
+    }
+    paths
+}
+
+fn is_tmp_dir(dir: str) -> bool {
+    dir == "/tmp" || dir == "/var/tmp" || dir == "/private/var/tmp"
+}
+
+/// Computes total byte size inside `dir` up to `depth` levels deep.
+pub fn dir_size_deep(dir: str, depth: u64) -> u64 needs { std.sys.Fs } {
+    let exists = try { std.sys.Fs.exists(dir)? } catch { std.sys.IoError { .. } => false }
+    if !exists {
+        return 0
+    }
+    let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => return 0 }
+    let total: u64 = 0
+    for e in entries {
+        if is_protected_name(e.name) {
+            continue
+        }
+        let full = std.path.join(dir, e.name)
+        match e.kind {
+            .File => {
+                let st = try { std.sys.Fs.stat(full)? } catch { std.sys.IoError { .. } => continue }
+                total += st.len
+            }
+            .Dir => {
+                if depth > 0 {
+                    total += dir_size_deep(full, depth - 1)
+                }
+            }
+            _ => {}
+        }
+    }
+    total
+}
+
+/// Inspects all top-level items inside a category and returns exact paths, sizes, and safety statuses.
+pub fn inspect_category(cat: CleanCategory, os: bloodwhite.platform.OsKind, home: str, tmp: str) -> Vec<InspectItem> needs { std.sys.Fs } {
+    let items: Vec<InspectItem> = []
+    let paths = category_paths(cat.id, os, home, tmp)
+    let is_user_caches = cat.id == .UserCaches
+
+    for dir in paths {
+        let exists = try { std.sys.Fs.exists(dir)? } catch { std.sys.IoError { .. } => false }
+        if !exists {
+            continue
+        }
+        let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => continue }
+        let in_tmp = is_tmp_dir(dir)
+        for e in entries {
+            let full = std.path.join(dir, e.name)
+            let is_dir = match e.kind {
+                .Dir => true
+                _ => false
+            }
+            let status = if is_protected_name(e.name) {
+                "protected"
+            } else if in_tmp && is_runtime_temp_name(e.name) {
+                "runtime"
+            } else if is_user_caches && is_owned_by_other_category(dir, e.name) {
+                "other_category"
+            } else if cat.locked {
+                "locked"
+            } else {
+                "safe"
+            }
+            let bytes: u64 = if status == "other_category" || status == "runtime" {
+                0
+            } else if is_dir {
+                dir_size_deep(full, 3)
+            } else {
+                let st = try { std.sys.Fs.stat(full)? } catch { std.sys.IoError { .. } => continue }
+                st.len
+            }
+            items.push(InspectItem {
+                name: e.name.clone(),
+                path: move full,
+                bytes: bytes,
+                is_dir: is_dir,
+                status: status,
+            })
+        }
+    }
+    items
+}
+
+/// Scans every category in `cats` in place, optionally emitting real-time NDJSON progress lines.
+pub fn scan_all_categories(mut cats: Vec<CleanCategory>, os: bloodwhite.platform.OsKind, home: str, tmp: str, stream: bool) -> ScanSummary needs { std.sys.Fs, std.sys.Stdio } {
+    let summary = ScanSummary {
+        total_bytes: 0,
+        safe_bytes: 0,
+        locked_bytes: 0,
+        protected_count: 0,
+        total_items: 0,
+    }
+    let total_cats = cats.len()
+    for i in 0..total_cats {
+        if stream {
+            let _ = try {
+                bloodwhite.json.emit_line("{\"event\":\"category_start\",\"index\":${i},\"total\":${total_cats},\"id\":${bloodwhite.json.q(cats[i].slug)},\"title\":${bloodwhite.json.q(cats[i].title)}}")?
+            } catch { std.sys.IoError { .. } => () }
+        }
+        let items = inspect_category(cats[i], os, home, tmp)
+        let cat_bytes: u64 = 0
+        let cat_items: u64 = 0
+        let cat_prot: u64 = 0
+        for item in items {
+            if item.status == "protected" {
+                cat_prot += 1
+                summary.protected_count += 1
+            } else if item.status == "safe" || item.status == "locked" {
+                cat_bytes += item.bytes
+                cat_items += 1
+                summary.total_items += 1
+            }
+            if stream && (item.status == "protected" || item.bytes > 0) {
+                let sz_lbl = format_bytes(item.bytes)
+                let _ = try {
+                    bloodwhite.json.emit_line("{\"event\":\"item\",\"category\":${bloodwhite.json.q(cats[i].slug)},\"name\":${bloodwhite.json.q(item.name)},\"path\":${bloodwhite.json.q(item.path)},\"bytes\":${item.bytes},\"size\":${bloodwhite.json.q(sz_lbl)},\"status\":${bloodwhite.json.q(item.status)}}")?
+                } catch { std.sys.IoError { .. } => () }
+            }
+        }
+        cats[i].scanned_bytes = cat_bytes
+        cats[i].item_count = cat_items
+        cats[i].protected_count = cat_prot
+        summary.total_bytes += cat_bytes
+        if cats[i].locked {
+            summary.locked_bytes += cat_bytes
+        } else {
+            summary.safe_bytes += cat_bytes
+        }
+        if stream {
+            let sz_str = format_bytes(cat_bytes)
+            let lk = if cats[i].locked { "true" } else { "false" }
+            let cf = if cats[i].check_first { "true" } else { "false" }
+            let en = if cats[i].enabled { "true" } else { "false" }
+            let _ = try {
+                bloodwhite.json.emit_line("{\"event\":\"category_done\",\"index\":${i},\"total\":${total_cats},\"id\":${bloodwhite.json.q(cats[i].slug)},\"title\":${bloodwhite.json.q(cats[i].title)},\"subtitle\":${bloodwhite.json.q(cats[i].subtitle)},\"locked\":${lk},\"check_first\":${cf},\"enabled\":${en},\"bytes\":${cat_bytes},\"size\":${bloodwhite.json.q(sz_str)},\"item_count\":${cat_items},\"protected_count\":${cat_prot}}")?
+            } catch { std.sys.IoError { .. } => () }
+        }
+    }
+    summary
+}
+
+/// Safely cleans a single directory while honoring protected keywords, runtime guards, category isolation, and `dry_run`.
+pub fn clean_directory_safe(dir: str, is_user_caches: bool, dry_run: bool, mut res: CleanResult, stream: bool, cat_slug: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let exists = try { std.sys.Fs.exists(dir)? } catch { std.sys.IoError { .. } => false }
+    if !exists {
+        return
+    }
+    let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => return }
+    let in_tmp = is_tmp_dir(dir)
+    for e in entries {
+        let full = std.path.join(dir, e.name)
+        if is_protected_name(e.name) {
+            res.skipped_protected += 1
+            if stream {
+                let _ = try {
+                    bloodwhite.json.emit_line("{\"event\":\"clean_item\",\"category\":${bloodwhite.json.q(cat_slug)},\"path\":${bloodwhite.json.q(full)},\"bytes\":0,\"size\":\"0 B\",\"status\":\"protected\"}")?
+                } catch { std.sys.IoError { .. } => () }
+            }
+            continue
+        }
+        if in_tmp && is_runtime_temp_name(e.name) {
+            res.skipped_runtime += 1
+            continue
+        }
+        if is_user_caches && is_owned_by_other_category(dir, e.name) {
+            continue
+        }
+        match e.kind {
+            .File => {
+                let st = try { std.sys.Fs.stat(full)? } catch { std.sys.IoError { .. } => continue }
+                if !dry_run {
+                    let removed = try {
+                        std.sys.Fs.remove(full)?
+                        true
+                    } catch {
+                        std.sys.IoError { .. } => false
+                    }
+                    if !removed {
+                        res.skipped_error += 1
+                        if stream {
+                            let _ = try {
+                                bloodwhite.json.emit_line("{\"event\":\"clean_item\",\"category\":${bloodwhite.json.q(cat_slug)},\"path\":${bloodwhite.json.q(full)},\"bytes\":0,\"size\":\"0 B\",\"status\":\"in_use\"}")?
+                            } catch { std.sys.IoError { .. } => () }
+                        }
+                        continue
+                    }
+                }
+                res.freed_bytes += st.len
+                res.files_removed += 1
+                if stream {
+                    let st_label = if dry_run { "would_remove" } else { "removed" }
+                    let sz_lbl = format_bytes(st.len)
+                    let _ = try {
+                        bloodwhite.json.emit_line("{\"event\":\"clean_item\",\"category\":${bloodwhite.json.q(cat_slug)},\"path\":${bloodwhite.json.q(full)},\"bytes\":${st.len},\"size\":${bloodwhite.json.q(sz_lbl)},\"status\":${bloodwhite.json.q(st_label)}}")?
+                    } catch { std.sys.IoError { .. } => () }
+                }
+            }
+            .Dir => {
+                let sz = dir_size_deep(full, 3)
+                if !dry_run {
+                    let removed = try {
+                        std.sys.Fs.remove_tree(full)?
+                        true
+                    } catch {
+                        std.sys.IoError { .. } => false
+                    }
+                    if !removed {
+                        res.skipped_error += 1
+                        if stream {
+                            let _ = try {
+                                bloodwhite.json.emit_line("{\"event\":\"clean_item\",\"category\":${bloodwhite.json.q(cat_slug)},\"path\":${bloodwhite.json.q(full)},\"bytes\":0,\"size\":\"0 B\",\"status\":\"in_use\"}")?
+                            } catch { std.sys.IoError { .. } => () }
+                        }
+                        continue
+                    }
+                }
+                res.freed_bytes += sz
+                res.files_removed += 1
+                if stream {
+                    let st_label = if dry_run { "would_remove" } else { "removed" }
+                    let sz_lbl = format_bytes(sz)
+                    let _ = try {
+                        bloodwhite.json.emit_line("{\"event\":\"clean_item\",\"category\":${bloodwhite.json.q(cat_slug)},\"path\":${bloodwhite.json.q(full)},\"bytes\":${sz},\"size\":${bloodwhite.json.q(sz_lbl)},\"status\":${bloodwhite.json.q(st_label)}}")?
+                    } catch { std.sys.IoError { .. } => () }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Runs safe cleanup across all enabled, unlocked categories (single source of truth for UI and CLI).
+pub fn clean_selected_categories(cats: Vec<CleanCategory>, os: bloodwhite.platform.OsKind, home: str, tmp: str, dry_run: bool, stream: bool) -> CleanResult needs { std.sys.Fs, std.sys.Stdio } {
+    let res = CleanResult {
+        freed_bytes: 0,
+        files_removed: 0,
+        skipped_protected: 0,
+        skipped_runtime: 0,
+        skipped_locked: 0,
+        skipped_error: 0,
+        logs: [],
+    }
+    let total_cats = cats.len()
+    for i in 0..total_cats {
+        if !cats[i].enabled {
+            continue
+        }
+        if cats[i].locked {
+            res.skipped_locked += 1
+            res.logs.push("[SKIPPED LOCKED] ${cats[i].title} (requires elevated privileges)")
+            if stream {
+                let _ = try {
+                    bloodwhite.json.emit_line("{\"event\":\"clean_item\",\"category\":${bloodwhite.json.q(cats[i].slug)},\"path\":${bloodwhite.json.q(cats[i].title)},\"bytes\":0,\"size\":\"0 B\",\"status\":\"skipped_locked\"}")?
+                } catch { std.sys.IoError { .. } => () }
+            }
+            continue
+        }
+        if stream {
+            let _ = try {
+                bloodwhite.json.emit_line("{\"event\":\"category_start\",\"index\":${i},\"total\":${total_cats},\"id\":${bloodwhite.json.q(cats[i].slug)},\"title\":${bloodwhite.json.q(cats[i].title)}}")?
+            } catch { std.sys.IoError { .. } => () }
+        }
+        let paths = category_paths(cats[i].id, os, home, tmp)
+        let is_user_caches = cats[i].id == .UserCaches
+        for p in paths {
+            clean_directory_safe(p, is_user_caches, dry_run, mut res, stream, cats[i].slug)
+        }
+    }
+    res
+}
+
+/// Formats a byte count into a human-friendly label (`clean`, `KB`, `MB`, `GB`).
+pub fn format_bytes(bytes: u64) -> str {
+    if bytes == 0 {
+        return "clean"
+    }
+    let kb: u64 = 1024
+    let mb: u64 = 1024 * 1024
+    let gb: u64 = 1024 * 1024 * 1024
+    if bytes >= gb {
+        let whole = bytes / gb
+        let tenth = ((bytes % gb) * 10) / gb
+        return "${whole}.${tenth} GB"
+    }
+    if bytes >= mb {
+        let whole = bytes / mb
+        let tenth = ((bytes % mb) * 10) / mb
+        return "${whole}.${tenth} MB"
+    }
+    if bytes >= kb {
+        let whole = bytes / kb
+        return "${whole} KB"
+    }
+    "${bytes} B"
+}
+
+test "protected keywords block browser, config, and credential dirs" {
+    assert is_protected_name("Google-Chrome")
+    assert is_protected_name("firefox-profile")
+    assert is_protected_name(".ssh")
+    assert is_protected_name(".config")
+    assert is_protected_name("Autofill_Data")
+    assert is_protected_name("login-keychain")
+    assert is_protected_name("crypto-wallet")
+    assert is_protected_name("Cookies")
+    assert !is_protected_name("thumbnails")
+    assert !is_protected_name("shader_cache")
+}
+
+test "runtime /tmp entries are protected" {
+    assert is_runtime_temp_name(".X11-unix")
+    assert is_runtime_temp_name("wayland-0")
+    assert is_runtime_temp_name("systemd-private-abc123")
+    assert is_runtime_temp_name("hypr")
+    assert is_runtime_temp_name("dbus-foo")
+    assert !is_runtime_temp_name("my_old_render.tmp")
+}
+
+test "UserCaches does not delete DeveloperCaches or ModelsAndBrowsers subtrees" {
+    provide { std.sys.Host } {
+        provide { std.sys.MemFs } {
+            std.sys.Fs.make_dir_all("/home/user/.cache/pip")?
+            std.sys.Fs.make_dir_all("/home/user/.cache/huggingface")?
+            std.sys.Fs.make_dir_all("/home/user/.cache/mesa_shader")?
+            std.sys.write_text("/home/user/.cache/pip/wheel.whl", "123456")?
+            std.sys.write_text("/home/user/.cache/huggingface/model.bin", "12345678")?
+            std.sys.write_text("/home/user/.cache/mesa_shader/s.bin", "1234")?
+            std.sys.write_text("/home/user/.cache/google-chrome-cookies", "secret")?
+
+            let res = CleanResult {
+                freed_bytes: 0,
+                files_removed: 0,
+                skipped_protected: 0,
+                skipped_runtime: 0,
+                skipped_locked: 0,
+                skipped_error: 0,
+                logs: [],
+            }
+            clean_directory_safe("/home/user/.cache", true, false, mut res, false, "user_caches")
+            assert res.files_removed == 1
+            assert res.freed_bytes == 4
+            assert res.skipped_protected == 1
+            assert std.sys.Fs.exists("/home/user/.cache/pip/wheel.whl")?
+            assert std.sys.Fs.exists("/home/user/.cache/huggingface/model.bin")?
+            assert std.sys.Fs.exists("/home/user/.cache/google-chrome-cookies")?
+            assert !(std.sys.Fs.exists("/home/user/.cache/mesa_shader/s.bin")?)
+        }
+    }
+}
+
+test "apply_category_selection honors user checkboxes" {
+    let cats = default_categories(.Linux)
+    apply_category_selection(mut cats, "trash_bins,developer_caches")
+    assert !cats[0].enabled
+    assert cats[1].enabled
+    assert !cats[2].enabled
+    assert cats[4].enabled
+}
+
+test "format_bytes renders human units" {
+    assert format_bytes(0) == "clean"
+    assert format_bytes(512) == "512 B"
+    assert format_bytes(2048) == "2 KB"
+    assert format_bytes(5 * 1024 * 1024) == "5.0 MB"
+    assert format_bytes(2 * 1024 * 1024 * 1024) == "2.0 GB"
+}

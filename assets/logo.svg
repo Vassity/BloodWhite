@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="carbon" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E222B"/>
+      <stop offset="50%" stop-color="#12151B"/>
+      <stop offset="100%" stop-color="#090B0E"/>
+    </linearGradient>
+    <linearGradient id="rosso" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#EF4444"/>
+      <stop offset="55%" stop-color="#DC2626"/>
+      <stop offset="100%" stop-color="#991B1B"/>
+    </linearGradient>
+    <linearGradient id="trim" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#94A3B8"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer Shield -->
+  <path d="M128 16 L224 52 V128 C224 184 180 226 128 242 C76 226 32 184 32 128 V52 Z"
+        fill="url(#carbon)" stroke="#2E3440" stroke-width="5"/>
+
+  <!-- Inner Rosso Corsa Racing Arc -->
+  <path d="M128 32 L208 62 V126 C208 174 172 210 128 224 C84 210 48 174 48 126 V62 Z"
+        fill="none" stroke="url(#rosso)" stroke-width="6"/>
+
+  <!-- Tachometer Gauge Ring -->
+  <circle cx="128" cy="128" r="56" fill="#0D0F12" stroke="#2E3440" stroke-width="4"/>
+  <path d="M84 160 A54 54 0 1 1 172 160" fill="none" stroke="url(#rosso)" stroke-width="8" stroke-linecap="round"/>
+
+  <!-- White Precision Needle + Blood Drop Core -->
+  <path d="M128 84 C142 106 150 120 150 132 A22 22 0 1 1 106 132 C106 120 114 106 128 84 Z"
+        fill="url(#rosso)"/>
+  <path d="M128 96 C135 110 140 120 140 129 A12 12 0 1 1 116 129 C116 120 121 110 128 96 Z"
+        fill="url(#trim)" opacity="0.92"/>
+</svg>

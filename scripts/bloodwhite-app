@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+"""BloodWhite v0.2.0 desktop launcher & SSE streaming bridge for the native Blood engine."""
+
+import http.server
+import json
+import os
+import secrets
+import shutil
+import socket
+import subprocess
+import threading
+import time
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+ENGINE = os.path.expanduser("~/.local/bin/bloodwhite-engine")
+REPO_ROOT = Path(__file__).resolve().parent.parent
+APP_WEB = Path(os.path.expanduser("~/.local/share/bloodwhite/web"))
+REPO_WEB = REPO_ROOT / "web"
+WEB_DIR = APP_WEB if (APP_WEB / "cockpit.html").exists() else REPO_WEB
+LOGO_PATH = Path(os.path.expanduser("~/.local/share/icons/hicolor/256x256/apps/bloodwhite.png"))
+if not LOGO_PATH.exists():
+    LOGO_PATH = REPO_ROOT / "assets" / "logo.png"
+
+
+def get_lan_ip():
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return "127.0.0.1"
+
+
+class CompanionState:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.server = None
+        self.thread = None
+        self.pin = None
+        self.port = None
+        self.enabled = False
+
+    def info(self):
+        with self.lock:
+            url = f"http://{get_lan_ip()}:{self.port}/" if self.enabled else ""
+            return {
+                "enabled": self.enabled,
+                "url": url,
+                "pin": self.pin if self.enabled else "",
+                "port": self.port,
+            }
+
+    def toggle(self, enable):
+        with self.lock:
+            if enable and not self.enabled:
+                self.pin = str(secrets.randbelow(9000) + 1000)
+                self.server = http.server.ThreadingHTTPServer(("0.0.0.0", 0), make_handler(is_lan=True))
+                self.port = self.server.server_address[1]
+                self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+                self.thread.start()
+                self.enabled = True
+            elif not enable and self.enabled:
+                try:
+                    self.server.shutdown()
+                    self.server.server_close()
+                except Exception:
+                    pass
+                self.server = None
+                self.thread = None
+                self.pin = None
+                self.port = None
+                self.enabled = False
+            url = f"http://{get_lan_ip()}:{self.port}/" if self.enabled else ""
+            return {
+                "enabled": self.enabled,
+                "url": url,
+                "pin": self.pin if self.enabled else "",
+                "port": self.port,
+            }
+
+
+COMPANION = CompanionState()
+
+
+def make_handler(is_lan=False):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            return
+
+        def _send(self, code, body, ctype="application/json"):
+            data = body.encode("utf-8") if isinstance(body, str) else body
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _read_json_body(self):
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            if length <= 0:
+                return {}
+            try:
+                return json.loads(self.rfile.read(length).decode("utf-8"))
+            except Exception:
+                return {}
+
+        def _check_pin(self):
+            if not is_lan:
+                return True
+            supplied = self.headers.get("X-BloodWhite-Pin", "").strip()
+            if not supplied:
+                qs = parse_qs(urlparse(self.path).query)
+                supplied = (qs.get("pin", [""])[0]).strip()
+            return bool(COMPANION.pin) and secrets.compare_digest(supplied, COMPANION.pin)
+
+        def _stream_engine(self, args):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            try:
+                proc = subprocess.Popen(
+                    [ENGINE, *args],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    bufsize=1,
+                )
+                assert proc.stdout is not None
+                for raw in proc.stdout:
+                    line = raw.strip()
+                    if not line:
+                        continue
+                    self.wfile.write(f"data: {line}\n\n".encode("utf-8"))
+                    self.wfile.flush()
+                proc.wait(timeout=300)
+                if proc.returncode != 0:
+                    err = (proc.stderr.read() if proc.stderr else "").strip()
+                    payload = json.dumps({"event": "error", "message": err or f"exit {proc.returncode}"})
+                    self.wfile.write(f"data: {payload}\n\n".encode("utf-8"))
+                    self.wfile.flush()
+            except BrokenPipeError:
+                pass
+            except Exception as exc:
+                try:
+                    payload = json.dumps({"event": "error", "message": str(exc)})
+                    self.wfile.write(f"data: {payload}\n\n".encode("utf-8"))
+                    self.wfile.flush()
+                except Exception:
+                    pass
+
+        def do_GET(self):
+            parsed = urlparse(self.path)
+            route = parsed.path
+
+            if route == "/assets/logo.png":
+                if LOGO_PATH.exists():
+                    self._send(200, LOGO_PATH.read_bytes(), "image/png")
+                else:
+                    self._send(404, b"", "image/png")
+                return
+
+            if route in ("/", "/index.html"):
+                target = "index.html" if is_lan else "cockpit.html"
+                html = (WEB_DIR / target).read_text(encoding="utf-8")
+                self._send(200, html, "text/html; charset=utf-8")
+                return
+
+            if route == "/mobile":
+                html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+                self._send(200, html, "text/html; charset=utf-8")
+                return
+
+            if route.startswith("/api/") and not self._check_pin():
+                self._send(401, json.dumps({"error": "Invalid or missing PIN"}))
+                return
+
+            if route == "/api/info":
+                self._send(200, json.dumps({
+                    "version": "0.3.0",
+                    "engine": ENGINE,
+                    "companion": COMPANION.info(),
+                    "is_lan": is_lan,
+                }))
+            elif route == "/api/stream/scan":
+                self._stream_engine(["--scan", "--stream"])
+            elif route == "/api/stream/check-updates":
+                self._stream_engine(["--check-updates", "--stream"])
+            elif route == "/api/inspect":
+                qs = parse_qs(parsed.query)
+                cat_id = (qs.get("id", [""])[0]).strip()
+                if not cat_id:
+                    self._send(400, json.dumps({"error": "missing id"}))
+                    return
+                proc = subprocess.run([ENGINE, "--inspect", cat_id, "--json"], capture_output=True, text=True, timeout=60)
+                self._send(200, proc.stdout.strip() or json.dumps({"error": proc.stderr.strip()}))
+            elif route == "/api/memory":
+                proc = subprocess.run([ENGINE, "--memory", "--json"], capture_output=True, text=True, timeout=30)
+                self._send(200, proc.stdout.strip() or json.dumps({"error": proc.stderr.strip()}))
+            elif route == "/api/extras":
+                qs = parse_qs(parsed.query)
+                min_mb = (qs.get("min_mb", ["500"])[0]).strip()
+                if not min_mb.isdigit():
+                    min_mb = "500"
+                proc = subprocess.run([ENGINE, "--extras", "--min-mb", min_mb, "--json"], capture_output=True, text=True, timeout=60)
+                self._send(200, proc.stdout.strip() or json.dumps({"error": proc.stderr.strip()}))
+            elif route == "/api/ping":
+                self._send(200, json.dumps({"ok": True}))
+            else:
+                self._send(404, json.dumps({"error": "not found"}))
+
+        def do_POST(self):
+            parsed = urlparse(self.path)
+            route = parsed.path
+
+            if not self._check_pin():
+                self._send(401, json.dumps({"error": "Invalid or missing PIN"}))
+                return
+
+            if route == "/api/companion/toggle":
+                if is_lan:
+                    self._send(403, json.dumps({"error": "forbidden from LAN"}))
+                    return
+                body = self._read_json_body()
+                enable = bool(body.get("enable", not COMPANION.enabled))
+                self._send(200, json.dumps(COMPANION.toggle(enable)))
+            elif route == "/api/stream/clean":
+                body = self._read_json_body()
+                cats = body.get("categories", [])
+                dry_run = bool(body.get("dry_run", False))
+                args = ["--clean", "--stream"]
+                if isinstance(cats, list) and len(cats) > 0:
+                    args += ["--categories", ",".join(str(c) for c in cats)]
+                else:
+                    payload = json.dumps({"event": "clean_summary", "dry_run": dry_run, "freed_bytes": 0, "freed": "clean", "files_removed": 0, "protected": 0, "skipped_runtime": 0, "skipped_locked": 0, "skipped_error": 0})
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.send_header("Cache-Control", "no-cache")
+                    self.end_headers()
+                    self.wfile.write(f"data: {payload}\n\n".encode("utf-8"))
+                    return
+                if dry_run:
+                    args.append("--dry-run")
+                self._stream_engine(args)
+            elif route == "/api/memory/kill":
+                body = self._read_json_body()
+                name = str(body.get("name", "")).strip()
+                force = bool(body.get("force", False))
+                args = ["--kill-app", name, "--json"]
+                if force:
+                    args.append("--force")
+                proc = subprocess.run([ENGINE, *args], capture_output=True, text=True, timeout=15)
+                self._send(200, proc.stdout.strip() or json.dumps({"ok": False, "message": proc.stderr.strip()}))
+            elif route == "/api/trash-file":
+                body = self._read_json_body()
+                path = str(body.get("path", "")).strip()
+                proc = subprocess.run([ENGINE, "--trash-file", path, "--json"], capture_output=True, text=True, timeout=15)
+                self._send(200, proc.stdout.strip() or json.dumps({"ok": False, "message": proc.stderr.strip()}))
+            elif route == "/api/stream/maint":
+                body = self._read_json_body()
+                tool_id = str(body.get("id", "")).strip()
+                self._stream_engine(["--maint", tool_id, "--stream"])
+            elif route == "/api/stream/update":
+                body = self._read_json_body()
+                sources = body.get("sources", [])
+                elevate = bool(body.get("elevate", True))
+                dry_run = bool(body.get("dry_run", False))
+                args = ["--update", "--stream"]
+                if isinstance(sources, list) and len(sources) > 0:
+                    args += ["--sources", ",".join(str(s) for s in sources)]
+                if elevate:
+                    args.append("--elevate")
+                if dry_run:
+                    args.append("--dry-run")
+                self._stream_engine(args)
+            else:
+                self._send(404, json.dumps({"error": "not found"}))
+
+    return Handler
+
+
+def main():
+    global ENGINE
+    local_dist = REPO_ROOT / "dist" / "bloodwhite"
+    if not os.path.exists(ENGINE) and local_dist.exists():
+        ENGINE = str(local_dist)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make_handler(is_lan=False))
+    port = server.server_address[1]
+    url = f"http://127.0.0.1:{port}/"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    browser = shutil.which("chromium") or shutil.which("google-chrome") or shutil.which("brave")
+    if browser:
+        profile_dir = os.path.expanduser("~/.local/share/bloodwhite/browser-profile")
+        os.makedirs(profile_dir, exist_ok=True)
+        proc = subprocess.Popen([
+            browser,
+            f"--app={url}",
+            "--window-size=1180,820",
+            "--class=BloodWhite",
+            f"--user-data-dir={profile_dir}",
+            "--no-first-run",
+            "--no-default-browser-check",
+        ])
+        proc.wait()
+    else:
+        subprocess.run(["xdg-open", url])
+        try:
+            while True:
+                time.sleep(1)
+        except KeyboardInterrupt:
+            pass
+
+    COMPANION.toggle(False)
+    server.shutdown()
+
+
+if __name__ == "__main__":
+    main()

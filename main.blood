@@ -1,0 +1,252 @@
+namespace bloodwhite
+
+fn arg_value(args: Vec<str>, flag: str) -> str {
+    for i in 0..args.len() {
+        if args[i] == flag && i + 1 < args.len() {
+            return args[i + 1].clone()
+        }
+    }
+    ""
+}
+
+/// Executes BloodWhite in headless CLI mode with optional `--stream` NDJSON progress output.
+pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let os = bloodwhite.platform.detect_os()
+    let home = bloodwhite.platform.home_dir()
+    let tmp = bloodwhite.platform.temp_dir()
+    let dry_run = args.contains("--dry-run")
+    let as_json = args.contains("--json")
+    let stream = args.contains("--stream")
+    let elevate = args.contains("--elevate")
+    let force = args.contains("--force")
+    let cats_csv = arg_value(args, "--categories")
+    let sources_csv = arg_value(args, "--sources")
+    let inspect_slug = arg_value(args, "--inspect")
+    let kill_app_name = arg_value(args, "--kill-app")
+    let trash_path = arg_value(args, "--trash-file")
+    let maint_id = arg_value(args, "--maint")
+    let min_mb_str = arg_value(args, "--min-mb")
+
+    // Memory / RAM telemetry
+    if args.contains("--memory") {
+        let m = bloodwhite.memory.read_mem_stats()
+        let (apps, zombies) = bloodwhite.memory.list_running_apps()
+        std.sys.Stdio.write_out("{\"ram\":{\"total_bytes\":${m.total_bytes},\"available_bytes\":${m.available_bytes},\"used_bytes\":${m.used_bytes},\"cache_bytes\":${m.cache_bytes},\"swap_total_bytes\":${m.swap_total_bytes},\"swap_used_bytes\":${m.swap_used_bytes},\"percent\":${m.ram_percent}},\"apps\":[")?
+        for i in 0..apps.len() {
+            if i > 0 { std.sys.Stdio.write_out(",")? }
+            let a = apps[i]
+            let pr = if a.protected { "true" } else { "false" }
+            let sz = bloodwhite.cleaner.format_bytes(a.rss_bytes)
+            std.sys.Stdio.write_out("{\"name\":${bloodwhite.json.q(a.name)},\"count\":${a.process_count},\"bytes\":${a.rss_bytes},\"size\":${bloodwhite.json.q(sz)},\"protected\":${pr}}")?
+        }
+        std.sys.Stdio.write_out("],\"zombies\":[")?
+        for i in 0..zombies.len() {
+            if i > 0 { std.sys.Stdio.write_out(",")? }
+            let z = zombies[i]
+            std.sys.Stdio.write_out("{\"pid\":${z.pid},\"name\":${bloodwhite.json.q(z.name)}}")?
+        }
+        std.sys.Stdio.write_out("]}\n")?
+        return 0
+    }
+
+    // Close / Force Close running app (protected services blocked inside Blood)
+    if !kill_app_name.is_empty() {
+        let (ok, msg) = bloodwhite.memory.close_app(kill_app_name, force)
+        let ok_s = if ok { "true" } else { "false" }
+        std.sys.Stdio.write_out("{\"ok\":${ok_s},\"message\":${bloodwhite.json.q(msg)}}\n")?
+        return if ok { 0 } else { 1 }
+    }
+
+    // Extra disk tools status (Docker, Broken Launchers, Large Files)
+    if args.contains("--extras") {
+        let has_docker = bloodwhite.extras.docker_installed()
+        let broken = bloodwhite.extras.find_broken_launchers(home)
+        let broken_bytes: u64 = 0
+        for b in broken { broken_bytes += b.bytes }
+        let min_mb = if min_mb_str.is_empty() { 500u64 } else {
+            std.num.parse_u64(min_mb_str) catch { std.Malformed { .. } => 500u64, std.Overflow { .. } => 500u64 }
+        }
+        let large = bloodwhite.extras.find_large_files(home, min_mb * 1024 * 1024)
+        let large_bytes: u64 = 0
+        for lf in large { large_bytes += lf.bytes }
+        let tools = bloodwhite.maintenance.list_tools(os, home)
+
+        let dk_s = if has_docker { "true" } else { "false" }
+        std.sys.Stdio.write_out("{\"docker_installed\":${dk_s},\"broken_bytes\":${broken_bytes},\"broken\":[")?
+        for i in 0..broken.len() {
+            if i > 0 { std.sys.Stdio.write_out(",")? }
+            let b = broken[i]
+            let sz = bloodwhite.cleaner.format_bytes(b.bytes)
+            std.sys.Stdio.write_out("{\"name\":${bloodwhite.json.q(b.name)},\"path\":${bloodwhite.json.q(b.path)},\"target\":${bloodwhite.json.q(b.exec_target)},\"bytes\":${b.bytes},\"size\":${bloodwhite.json.q(sz)}}")?
+        }
+        std.sys.Stdio.write_out("],\"min_mb\":${min_mb},\"large_bytes\":${large_bytes},\"large_files\":[")?
+        for i in 0..large.len() {
+            if i > 0 { std.sys.Stdio.write_out(",")? }
+            let lf = large[i]
+            let sz = bloodwhite.cleaner.format_bytes(lf.bytes)
+            std.sys.Stdio.write_out("{\"name\":${bloodwhite.json.q(lf.name)},\"path\":${bloodwhite.json.q(lf.path)},\"bytes\":${lf.bytes},\"size\":${bloodwhite.json.q(sz)}}")?
+        }
+        std.sys.Stdio.write_out("],\"maint_tools\":[")?
+        for i in 0..tools.len() {
+            if i > 0 { std.sys.Stdio.write_out(",")? }
+            let t = tools[i]
+            let pw = if t.needs_password { "true" } else { "false" }
+            let av = if t.available { "true" } else { "false" }
+            std.sys.Stdio.write_out("{\"id\":${bloodwhite.json.q(t.id)},\"label\":${bloodwhite.json.q(t.label)},\"description\":${bloodwhite.json.q(t.description)},\"needs_password\":${pw},\"available\":${av}}")?
+        }
+        std.sys.Stdio.write_out("]}\n")?
+        return 0
+    }
+
+    // Move a single file or broken shortcut safely to Trash (reversible)
+    if !trash_path.is_empty() {
+        let (ok, msg) = bloodwhite.extras.move_to_trash(trash_path, home)
+        let ok_s = if ok { "true" } else { "false" }
+        std.sys.Stdio.write_out("{\"ok\":${ok_s},\"message\":${bloodwhite.json.q(msg)}}\n")?
+        return if ok { 0 } else { 1 }
+    }
+
+    // Run a one-click maintenance tool
+    if !maint_id.is_empty() {
+        let (ok, msg) = bloodwhite.maintenance.run_tool(maint_id, os, home, stream)
+        if !stream {
+            let ok_s = if ok { "true" } else { "false" }
+            std.sys.Stdio.write_out("{\"ok\":${ok_s},\"message\":${bloodwhite.json.q(msg)}}\n")?
+        }
+        return if ok { 0 } else { 1 }
+    }
+
+    // Inspect exact items inside one category
+    if !inspect_slug.is_empty() {
+        let cats = bloodwhite.cleaner.default_categories(os)
+        for i in 0..cats.len() {
+            if cats[i].slug == inspect_slug {
+                let items = bloodwhite.cleaner.inspect_category(cats[i], os, home, tmp)
+                std.sys.Stdio.write_out("{\"category\":${bloodwhite.json.q(inspect_slug)},\"title\":${bloodwhite.json.q(cats[i].title)},\"items\":[")?
+                for j in 0..items.len() {
+                    if j > 0 { std.sys.Stdio.write_out(",")? }
+                    let it = items[j]
+                    let is_d = if it.is_dir { "true" } else { "false" }
+                    let sz_lbl = bloodwhite.cleaner.format_bytes(it.bytes)
+                    std.sys.Stdio.write_out("{\"name\":${bloodwhite.json.q(it.name)},\"path\":${bloodwhite.json.q(it.path)},\"bytes\":${it.bytes},\"size\":${bloodwhite.json.q(sz_lbl)},\"is_dir\":${is_d},\"status\":${bloodwhite.json.q(it.status)}}")?
+                }
+                std.sys.Stdio.write_out("]}\n")?
+                return 0
+            }
+        }
+        std.sys.Stdio.write_out("{\"error\":\"unknown category\",\"category\":${bloodwhite.json.q(inspect_slug)}}\n")?
+        return 1
+    }
+
+    if args.contains("--scan") {
+        let cats = bloodwhite.cleaner.default_categories(os)
+        if !cats_csv.is_empty() {
+            bloodwhite.cleaner.apply_category_selection(mut cats, cats_csv)
+        }
+        let summary = bloodwhite.cleaner.scan_all_categories(mut cats, os, home, tmp, stream)
+        if stream {
+            let elev = bloodwhite.platform.elevation_tool(os)
+            bloodwhite.json.emit_line("{\"event\":\"scan_summary\",\"os\":${bloodwhite.json.q(bloodwhite.platform.os_name(os))},\"elevation\":${bloodwhite.json.q(elev)},\"safe_bytes\":${summary.safe_bytes},\"locked_bytes\":${summary.locked_bytes},\"total_bytes\":${summary.total_bytes},\"protected_count\":${summary.protected_count},\"total_items\":${summary.total_items}}")?
+            return 0
+        }
+        if as_json {
+            std.sys.Stdio.write_out("{\"os\":${bloodwhite.json.q(bloodwhite.platform.os_name(os))},\"safe_bytes\":${summary.safe_bytes},\"locked_bytes\":${summary.locked_bytes},\"total_bytes\":${summary.total_bytes},\"protected_count\":${summary.protected_count},\"total_items\":${summary.total_items},\"categories\":[")?
+            for i in 0..cats.len() {
+                if i > 0 { std.sys.Stdio.write_out(",")? }
+                let c = cats[i]
+                let size_str = bloodwhite.cleaner.format_bytes(c.scanned_bytes)
+                let lk = if c.locked { "true" } else { "false" }
+                let cf = if c.check_first { "true" } else { "false" }
+                let en = if c.enabled { "true" } else { "false" }
+                std.sys.Stdio.write_out("{\"index\":${c.index},\"id\":${bloodwhite.json.q(c.slug)},\"title\":${bloodwhite.json.q(c.title)},\"subtitle\":${bloodwhite.json.q(c.subtitle)},\"locked\":${lk},\"check_first\":${cf},\"enabled\":${en},\"bytes\":${c.scanned_bytes},\"size\":${bloodwhite.json.q(size_str)},\"item_count\":${c.item_count},\"protected_count\":${c.protected_count}}")?
+            }
+            std.sys.Stdio.write_out("]}\n")?
+            return 0
+        }
+        std.sys.Stdio.write_out("BloodWhite v0.3.0 (${bloodwhite.platform.os_name(os)}) — Safe: ${bloodwhite.cleaner.format_bytes(summary.safe_bytes)}\n")?
+        return 0
+    }
+
+    if args.contains("--check-updates") {
+        let found = bloodwhite.updater.check_updates(os, stream)
+        if stream { return 0 }
+        if as_json {
+            std.sys.Stdio.write_out("{\"os\":${bloodwhite.json.q(bloodwhite.platform.os_name(os))},\"count\":${found.len()},\"updates\":[")?
+            for i in 0..found.len() {
+                if i > 0 { std.sys.Stdio.write_out(",")? }
+                let u = found[i]
+                let el = if u.requires_elevation { "true" } else { "false" }
+                std.sys.Stdio.write_out("{\"name\":${bloodwhite.json.q(u.name)},\"current\":${bloodwhite.json.q(u.current_version)},\"target\":${bloodwhite.json.q(u.target_version)},\"source\":${bloodwhite.json.q(u.source)},\"requires_elevation\":${el}}")?
+            }
+            std.sys.Stdio.write_out("]}\n")?
+            return 0
+        }
+        std.sys.Stdio.write_out("[CHECK UPDATES] Found ${found.len()} pending update(s):\n")?
+        for i in 0..found.len() {
+            std.sys.Stdio.write_out("  - [${found[i].source}] ${found[i].name}: ${found[i].current_version} -> ${found[i].target_version}\n")?
+        }
+        return 0
+    }
+
+    if args.contains("--clean") || args.contains("--all") {
+        let cats = bloodwhite.cleaner.default_categories(os)
+        if !cats_csv.is_empty() {
+            bloodwhite.cleaner.apply_category_selection(mut cats, cats_csv)
+        }
+        let res = bloodwhite.cleaner.clean_selected_categories(cats, os, home, tmp, dry_run, stream)
+        let freed = bloodwhite.cleaner.format_bytes(res.freed_bytes)
+        if stream {
+            let dr = if dry_run { "true" } else { "false" }
+            bloodwhite.json.emit_line("{\"event\":\"clean_summary\",\"dry_run\":${dr},\"freed_bytes\":${res.freed_bytes},\"freed\":${bloodwhite.json.q(freed)},\"files_removed\":${res.files_removed},\"protected\":${res.skipped_protected},\"skipped_runtime\":${res.skipped_runtime},\"skipped_locked\":${res.skipped_locked},\"skipped_error\":${res.skipped_error}}")?
+        } else if as_json {
+            let dr = if dry_run { "true" } else { "false" }
+            std.sys.Stdio.write_out("{\"action\":\"clean\",\"dry_run\":${dr},\"freed_bytes\":${res.freed_bytes},\"freed\":${bloodwhite.json.q(freed)},\"files_removed\":${res.files_removed},\"protected\":${res.skipped_protected},\"skipped_runtime\":${res.skipped_runtime},\"skipped_locked\":${res.skipped_locked},\"skipped_error\":${res.skipped_error}}\n")?
+        } else {
+            let prefix = if dry_run { "[PREVIEW CLEAN]" } else { "[CLEAN]" }
+            std.sys.Stdio.write_out("${prefix} ${res.files_removed} items (${freed}), kept safe ${res.skipped_protected} items.\n")?
+        }
+    }
+
+    if args.contains("--update") || args.contains("--all") {
+        let plan = bloodwhite.updater.build_update_plan(os, sources_csv, elevate)
+        let summary = bloodwhite.updater.run_update_plan(plan, dry_run, stream)
+        if stream {
+            bloodwhite.json.emit_line("{\"event\":\"update_summary\",\"steps_run\":${summary.steps_run},\"steps_succeeded\":${summary.steps_succeeded},\"steps_failed\":${summary.steps_failed}}")?
+        } else if as_json {
+            std.sys.Stdio.write_out("{\"action\":\"update\",\"steps_run\":${summary.steps_run},\"steps_succeeded\":${summary.steps_succeeded},\"steps_failed\":${summary.steps_failed}}\n")?
+        } else {
+            std.sys.Stdio.write_out("[UPDATE] ${summary.steps_succeeded}/${summary.steps_run} succeeded (${summary.steps_failed} failed).\n")?
+        }
+    }
+
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.contains("--cli") || args.contains("--scan") || args.contains("--inspect") || args.contains("--clean") || args.contains("--check-updates") || args.contains("--update") || args.contains("--all") || args.contains("--memory") || args.contains("--kill-app") || args.contains("--extras") || args.contains("--trash-file") || args.contains("--maint") {
+            return run_cli(args) catch { std.sys.IoError { .. } => 1 }
+        }
+        let os = bloodwhite.platform.detect_os()
+        let home = bloodwhite.platform.home_dir()
+        let tmp = bloodwhite.platform.temp_dir()
+        let state = bloodwhite.ui_cockpit.initial_state(os, home, tmp)
+        provide { ui.WindowHost } {
+            ui.app.run(
+                "BloodWhite — PC Cleaner & App Updater",
+                860.0,
+                740.0,
+                move state,
+                |s, mut v| { bloodwhite.ui_cockpit.draw(s, mut v) },
+                |mut s, move msg, mut cmds| { bloodwhite.ui_cockpit.on(mut s, move msg, mut cmds) }
+            )
+        }
+    }
+}
+
+test "arg_value extracts flag value" {
+    let args: Vec<str> = ["--clean", "--categories", "user_caches,trash_bins"]
+    assert arg_value(args, "--categories") == "user_caches,trash_bins"
+    assert arg_value(args, "--missing") == ""
+}
