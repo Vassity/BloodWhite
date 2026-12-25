@@ -11,8 +11,9 @@
   <p>Real-time streaming progress. Exact file &amp; app visibility. Zero browser tampering. Zero telemetry.</p>
 
   <p>
+    <a href="https://github.com/Vassity/BloodWhite/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Vassity/BloodWhite/ci.yml?branch=main&style=for-the-badge&label=CI" alt="CI Status" /></a>
     <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/Engine-Blood%20v0.0.22-dc2626?style=for-the-badge" alt="Engine Blood v0.0.22" /></a>
-    <img src="https://img.shields.io/badge/Native%20Binary-2.1%20MB-16191f?style=for-the-badge" alt="2.1 MB Native Binary" />
+    <img src="https://img.shields.io/badge/Version-v0.3.1-16191f?style=for-the-badge" alt="Version v0.3.1" />
     <img src="https://img.shields.io/badge/Tests-24%20MemFs%20Passing-10b981?style=for-the-badge" alt="24 MemFs Tests Passing" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-f8fafc?style=for-the-badge" alt="MIT License" /></a>
   </p>
@@ -22,41 +23,41 @@
 
 ## Real App Screenshots
 
-These are direct captures of the running **BloodWhite v0.2.0** interface — no synthetic mockups.
+These are sanitized captures of the running **BloodWhite v0.3.1** interface using demo data — no personal paths or system info.
 
-### 1. Digital Cockpit
-Dual SVG tachometer dials flank tactile Engine Start buttons with mouse-tracking specular highlights, real-time SSE progress ticker, dry-run/elevation toggles, and live stats.
+### 1. Home (2-Step Clean & Update)
+Clear two-step flows: click **`SCAN`** → switches to **`CLEAN`** with the exact MB/GB found; click **`CHECK`** → switches to **`UPDATE`** to install all pending apps in bulk. Flanked by dual precision dials, live progress ticker, and a live **Memory Available** summary tile.
 
 <p align="center">
-  <img src="assets/view-cockpit.png" alt="BloodWhite v0.2.0 Digital Cockpit View" width="100%" />
+  <img src="assets/view-cockpit.png" alt="BloodWhite v0.3.1 Home View" width="100%" />
 </p>
 
-### 2. Cleaner & Per-Category File Inspector
-Every checkbox actually drives the compiled Blood engine (`--categories <csv>`). Click any category row to inspect the **exact files and folders** inside it, their byte sizes, and safety status (`safe`, `protected`, `runtime`, `other category`, or `locked`).
+### 2. Junk Files, File Inspector & Quick Maintenance
+Every checkbox actually drives the compiled Blood engine (`--categories <csv>`). Expand any category to inspect exact files, sizes, and safety tags. Includes **Docker leftovers**, **Broken app shortcuts**, **Large files** (500 MB+ default, reversible **Move to Trash**), and **6 one-click Quick Maintenance buttons** (`Font cache`, `App shortcuts`, `DNS cache`, `Trim SSD`, `Search index`, `Drop file cache`).
 
 <p align="center">
-  <img src="assets/view-cleaner.png" alt="BloodWhite v0.2.0 Cleaner & File Inspector View" width="100%" />
+  <img src="assets/view-cleaner.png" alt="BloodWhite v0.3.1 Junk Files & Maintenance View" width="100%" />
 </p>
 
 ### 3. Memory Manager (RAM, Running Apps & Stuck Processes)
 Live RAM & Swap usage bars parsed straight from `/proc/meminfo`, grouped running apps sorted by memory with polite **Close (`×`)** and **Force Close (`⚡`)** buttons, protected desktop/session services (refused inside Blood itself), and zombie process detection.
 
 <p align="center">
-  <img src="assets/view-memory.png" alt="BloodWhite v0.3.0 Memory Manager View" width="100%" />
+  <img src="assets/view-memory.png" alt="BloodWhite v0.3.1 Memory Manager View" width="100%" />
 </p>
 
 ### 4. Two-Step App Updater
 BloodWhite never updates blindly. It checks **Flatpak**, **Pacman (`checkupdates`)**, **AUR (`yay`/`paru`)**, **Homebrew**, and **Winget** first, streams every outdated package with `current → target` versions, and only invokes `pkexec` elevation when you explicitly opt in.
 
 <p align="center">
-  <img src="assets/view-updater.png" alt="BloodWhite v0.2.0 Updater View" width="100%" />
+  <img src="assets/view-updater.png" alt="BloodWhite v0.3.1 Updater View" width="100%" />
 </p>
 
 ### 5. Opt-In Mobile Companion (LAN + PIN Auth)
 Mobile operating systems (iOS/Android) sandbox apps from deleting other apps' caches or running OS package managers. BloodWhite solves this honestly: toggle **PHONE** in the desktop top bar to spin up an opt-in LAN bridge protected by a **cryptographically random 4-digit session PIN** (`X-BloodWhite-Pin`, returning `401` on wrong/missing PIN).
 
 <p align="center">
-  <img src="assets/view-mobile.png" alt="BloodWhite v0.2.0 Mobile Companion" width="320" />
+  <img src="assets/view-mobile.png" alt="BloodWhite v0.3.1 Mobile Companion" width="320" />
 </p>
 
 ---
@@ -124,7 +125,7 @@ flowchart LR
 git clone https://github.com/Vassity/BloodWhite.git
 cd BloodWhite
 
-# Verify all 17 MemFs unit tests & typecheck
+# Verify all 24 MemFs unit tests & typecheck
 make test && make check
 
 # Build the 2.1 MB native Blood engine

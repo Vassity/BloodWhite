@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.3.1 — 2026-12-25
+- Enlarged tachometer dials (`256px` outer / `168px` button) and shortened inner button labels (`SCAN`, `CLEAN`, `CHECK`, `UPDATE`, `AGAIN`) so text never overflows.
+- Upgraded typography to `Space Grotesk` + `Plus Jakarta Sans` + `JetBrains Mono`.
+- Privacy cleanup: replaced all live screenshots with 100% sanitized demo captures, removed legacy `777Business` references, and scrubbed git history.
+- Pinned Blood toolchain `0.0.22` in `package.blood` and fixed GitHub Actions CI.
+
 ## v0.3.0 — 2026-12-25
 
 Added a full **Memory Manager**, **3 new disk tools**, and **6 one-click Quick Maintenance buttons**.

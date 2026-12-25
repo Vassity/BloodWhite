@@ -12,10 +12,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Blood v0.0.22
+      - name: Install Clang & Blood v0.0.22
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang
           curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
           sh install.sh
+          "$HOME/.blood/bin/blood" toolchain install 0.0.22
+          "$HOME/.blood/bin/blood" toolchain default 0.0.22
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
       - name: Run tests & typecheck
