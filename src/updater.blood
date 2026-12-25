@@ -267,22 +267,19 @@ pub fn build_update_plan(os: bloodwhite.platform.OsKind, sources_csv: str, eleva
                     requires_elevation: false,
                 })
             }
+            let has_omarchy_guard = bloodwhite.platform.has_tool("/usr/bin/omarchy-update-pacman-guard")
             if bloodwhite.platform.has_tool("/usr/bin/pacman") && (!filter_on || bloodwhite.cleaner.slug_in_csv("pacman", sources_csv)) {
-                if elevate && has_pkexec {
+                let pac_args: Vec<str> = if has_omarchy_guard {
+                    ["env", "OMARCHY_ALLOW_DIRECT_PACMAN=1", "pacman", "-Syu", "--noconfirm"]
+                } else {
+                    ["pacman", "-Syu", "--noconfirm"]
+                }
+                if has_pkexec {
                     steps.push(UpdateStep {
                         source: "pacman",
                         label: "Updating All System Apps",
                         program: "pkexec",
-                        args: ["pacman", "-Syu", "--noconfirm"],
-                        requires_elevation: true,
-                    })
-                } else if has_pkexec {
-                    // Always run bulk system upgrade via graphical password dialog when user explicitly clicks Update
-                    steps.push(UpdateStep {
-                        source: "pacman",
-                        label: "Updating All System Apps",
-                        program: "pkexec",
-                        args: ["pacman", "-Syu", "--noconfirm"],
+                        args: move pac_args,
                         requires_elevation: true,
                     })
                 } else {
@@ -290,13 +287,21 @@ pub fn build_update_plan(os: bloodwhite.platform.OsKind, sources_csv: str, eleva
                         source: "pacman",
                         label: "Updating All System Apps",
                         program: "sudo",
-                        args: ["pacman", "-Syu", "--noconfirm"],
+                        args: move pac_args,
                         requires_elevation: true,
                     })
                 }
             }
             if bloodwhite.platform.has_tool("/usr/bin/yay") && (!filter_on || bloodwhite.cleaner.slug_in_csv("aur", sources_csv)) {
-                if has_pkexec {
+                if has_omarchy_guard && has_pkexec {
+                    steps.push(UpdateStep {
+                        source: "aur",
+                        label: "Updating All Community Apps (AUR)",
+                        program: "env",
+                        args: ["OMARCHY_ALLOW_DIRECT_PACMAN=1", "yay", "--sudo", "pkexec", "-Sua", "--noconfirm"],
+                        requires_elevation: true,
+                    })
+                } else if has_pkexec {
                     steps.push(UpdateStep {
                         source: "aur",
                         label: "Updating All Community Apps (AUR)",
@@ -314,7 +319,15 @@ pub fn build_update_plan(os: bloodwhite.platform.OsKind, sources_csv: str, eleva
                     })
                 }
             } else if bloodwhite.platform.has_tool("/usr/bin/paru") && (!filter_on || bloodwhite.cleaner.slug_in_csv("aur", sources_csv)) {
-                if has_pkexec {
+                if has_omarchy_guard && has_pkexec {
+                    steps.push(UpdateStep {
+                        source: "aur",
+                        label: "Updating All Community Apps (AUR)",
+                        program: "env",
+                        args: ["OMARCHY_ALLOW_DIRECT_PACMAN=1", "paru", "--sudo", "pkexec", "-Sua", "--noconfirm"],
+                        requires_elevation: true,
+                    })
+                } else if has_pkexec {
                     steps.push(UpdateStep {
                         source: "aur",
                         label: "Updating All Community Apps (AUR)",
@@ -479,6 +492,20 @@ test "parse_brew_update_line parses verbose outdated output" {
     assert u.name == "jq"
     assert u.current_version == "1.6"
     assert u.target_version == "1.7.1"
+}
+
+test "Linux plan passes OMARCHY_ALLOW_DIRECT_PACMAN=1 when Omarchy guard exists" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/usr/bin")?
+        std.sys.write_text("/usr/bin/pacman", "")?
+        std.sys.write_text("/usr/bin/pkexec", "")?
+        std.sys.write_text("/usr/bin/omarchy-update-pacman-guard", "")?
+        let plan = build_update_plan(.Linux, "pacman", true)
+        assert plan.len() == 1
+        assert plan[0].program == "pkexec"
+        assert plan[0].args[0] == "env"
+        assert plan[0].args[1] == "OMARCHY_ALLOW_DIRECT_PACMAN=1"
+    }
 }
 
 test "Linux plan uses pkexec pacman -Syu and yay --sudo pkexec for real bulk updates" {
