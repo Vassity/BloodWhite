@@ -714,7 +714,7 @@
       expandedCat: null,
       updates: [],
       sourceFilter: 'all',
-      logs: [],
+      logs: (() => { try { return JSON.parse(localStorage.getItem('bw_history') || '[]'); } catch (_) { return []; } })(),
       logFilter: 'all',
       audioOn: localStorage.getItem('bw_audio') !== '0',
       previewOnly: false,   // Real cleaning by default — never silently stuck in dry-run!
@@ -848,6 +848,7 @@
       const ts = new Date().toTimeString().slice(0, 8);
       state.logs.unshift({ ts, tag, msg, size });
       if (state.logs.length > 600) state.logs.pop();
+      try { localStorage.setItem('bw_history', JSON.stringify(state.logs.slice(0, 250))); } catch (_) {}
       document.getElementById('navLogCount').textContent = String(state.logs.length);
       renderLogs();
     }
@@ -894,6 +895,7 @@
     }
     function clearLogs() {
       state.logs = [];
+      try { localStorage.removeItem('bw_history'); } catch (_) {}
       document.getElementById('navLogCount').textContent = '0';
       renderLogs();
     }
@@ -1295,6 +1297,8 @@
       setArc('update', 86, 'update');
       setTicker('Updating all apps — enter your password if your PC asks…', 15, 'busy');
       let failed = 0, succeeded = 0;
+      const snapshotUpdates = state.updates.slice();
+      const recordedApps = new Set();
       try {
         await streamSSE('/api/stream/update', {
           method: 'POST',
@@ -1304,27 +1308,49 @@
           if (ev.event === 'update_start') {
             setTicker(`${ev.label}…`, ((ev.index + 0.3) / ev.total) * 100, 'busy');
           } else if (ev.event === 'update_log') {
+            // Detect pacman "upgrading pkg (old -> new)..." lines cleanly
+            const m = ev.line.match(/^upgrading\s+(\S+)\s+\(([^)]+)\s*->\s*([^)]+)\)/i);
+            if (m) {
+              const pkg = m[1];
+              recordedApps.add(pkg);
+              addLog('UPDATED', `${pkg}: ${m[2].trim()} → ${m[3].trim()}`, 'System App');
+              setTicker(`Updated ${pkg} (${m[3].trim()})`, null, 'busy');
+              return;
+            }
             addLog('UPDATE', ev.line);
             setTicker(ev.line, null, 'busy');
           } else if (ev.event === 'update_done') {
+            if (ev.ok) {
+              const srcApps = snapshotUpdates.filter((u) => u.source === ev.source);
+              for (const u of srcApps) {
+                if (!recordedApps.has(u.name)) {
+                  recordedApps.add(u.name);
+                  addLog('UPDATED', `${u.name}: ${u.current} → ${u.target}`, sourceLabel(u.source));
+                }
+              }
+            }
             addLog(ev.ok ? 'UPDATED' : 'ISSUE', `${sourceLabel(ev.source)}: ${ev.message}`);
           } else if (ev.event === 'update_summary') {
             succeeded = ev.steps_succeeded;
             failed = ev.steps_failed || 0;
           }
         });
+        const updatedList = [...recordedApps];
         if (failed > 0 && succeeded === 0) {
           setTicker('Update cancelled or failed — check History for details', 0, 'error');
           document.getElementById('updDesc').textContent = 'Updates were cancelled or needed attention. Open History to see what happened.';
           setArc('update', 20, 'update');
           state.updateStep = 'ready';
         } else {
-          setTicker(`Finished updating! (${succeeded} succeeded${failed ? `, ${failed} had issues` : ''})`, 100, 'idle');
-          document.getElementById('updDesc').textContent = failed
-            ? `Updated ${succeeded} source(s), with ${failed} issue(s). Check History for details.`
+          const namesPreview = updatedList.length
+            ? `Updated ${updatedList.length} app${updatedList.length === 1 ? '' : 's'}: ${updatedList.join(', ')}`
             : 'All selected apps finished updating cleanly.';
+          setTicker(failed ? `Finished with ${failed} issue(s) — check History` : namesPreview, 100, 'idle');
+          document.getElementById('updDesc').textContent = failed
+            ? `Updated ${updatedList.length} app(s), with ${failed} issue(s). Check History for details.`
+            : namesPreview;
           document.getElementById('statUpdates').textContent = failed ? String(state.updates.length) : '0';
-          document.getElementById('statUpdatesSub').textContent = failed ? 'Some updates need attention' : 'All up to date';
+          document.getElementById('statUpdatesSub').textContent = failed ? 'Some updates need attention' : (updatedList.length ? `${updatedList.length} just updated` : 'All up to date');
           setArc('update', 100, 'done');
           if (!failed) { state.updates = []; renderUpdates(); }
           state.updateStep = 'done';
@@ -1498,6 +1524,7 @@
       const btn = document.getElementById('btnAudio');
       btn.classList.toggle('on', state.audioOn);
       btn.innerHTML = `<span class="dot"></span>${state.audioOn ? 'Sound' : 'Muted'}`;
+      document.getElementById('navLogCount').textContent = String(state.logs.length);
       renderLogs();
       updateCleanHeroUI();
       updateUpdHeroUI();
