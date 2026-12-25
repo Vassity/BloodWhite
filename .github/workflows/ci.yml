@@ -25,5 +25,6 @@ jobs:
       - name: Run tests & typecheck
         run: |
           chmod +x scripts/blood-cc
+          blood pkg fetch
           BLOOD_CC="$PWD/scripts/blood-cc" blood test
           BLOOD_CC="$PWD/scripts/blood-cc" blood check
