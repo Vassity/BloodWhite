@@ -90,12 +90,13 @@ pub fn read_mem_stats() -> MemStats needs { std.sys.Fs } {
 /// Returns true when a process name belongs to the OS or desktop session and must never be closed by the user.
 pub fn is_protected_process(name: str) -> bool {
     let low = bloodwhite.cleaner.ascii_lower(name)
-    let protected: [str; 26] = [
+    let protected: [str; 28] = [
         "systemd", "init", "kthreadd", "start-hyprland", "hyprland",
         "sway", "gnome-shell", "plasmashell", "pipewire", "pipewire-pulse",
         "wireplumber", "dbus-daemon", "dbus-broker", "polkitd", "sddm",
         "gdm", "xorg", "xwayland", "networkmanager", "bluetoothd",
-        "udevd", "journald", "logind", "seatd", "xdg-desktop-por", "bloodwhite"
+        "udevd", "journald", "logind", "seatd", "xdg-desktop-por", "bloodwhite",
+        "bloodwhite-app", "bloodwhite-engi"
     ]
     for p in protected {
         if low == p || low.starts_with("systemd-") || low.starts_with("kworker") {
@@ -166,34 +167,32 @@ pub fn parse_ps_output(text: str) -> (Vec<AppGroup>, Vec<ZombieProc>) {
         }
     }
 
-    // Sort groups descending by RSS using simple selection/bubble pass (usually <150 entries)
+    // Shell sort descending by RSS (O(n log n) typical, zero recursion)
     let n = groups.len()
-    for i in 0..n {
-        let best = i
-        for j in (i + 1)..n {
-            if groups[j].rss_bytes > groups[best].rss_bytes {
-                best = j
+    let gap = n / 2
+    while gap > 0 {
+        for i in gap..n {
+            let cur_name = groups[i].name.clone()
+            let cur_cnt = groups[i].process_count
+            let cur_rss = groups[i].rss_bytes
+            let cur_prot = groups[i].protected
+            let cur_pid = groups[i].sample_pid
+            let j = i
+            while j >= gap && groups[j - gap].rss_bytes < cur_rss {
+                groups[j].name = groups[j - gap].name.clone()
+                groups[j].process_count = groups[j - gap].process_count
+                groups[j].rss_bytes = groups[j - gap].rss_bytes
+                groups[j].protected = groups[j - gap].protected
+                groups[j].sample_pid = groups[j - gap].sample_pid
+                j -= gap
             }
+            groups[j].name = move cur_name
+            groups[j].process_count = cur_cnt
+            groups[j].rss_bytes = cur_rss
+            groups[j].protected = cur_prot
+            groups[j].sample_pid = cur_pid
         }
-        if best != i {
-            let tmp_name = groups[i].name.clone()
-            let tmp_cnt = groups[i].process_count
-            let tmp_rss = groups[i].rss_bytes
-            let tmp_prot = groups[i].protected
-            let tmp_pid = groups[i].sample_pid
-
-            groups[i].name = groups[best].name.clone()
-            groups[i].process_count = groups[best].process_count
-            groups[i].rss_bytes = groups[best].rss_bytes
-            groups[i].protected = groups[best].protected
-            groups[i].sample_pid = groups[best].sample_pid
-
-            groups[best].name = move tmp_name
-            groups[best].process_count = tmp_cnt
-            groups[best].rss_bytes = tmp_rss
-            groups[best].protected = tmp_prot
-            groups[best].sample_pid = tmp_pid
-        }
+        gap = gap / 2
     }
 
     (move groups, move zombies)

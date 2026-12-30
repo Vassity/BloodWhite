@@ -9,6 +9,24 @@ fn arg_value(args: Vec<str>, flag: str) -> str {
     ""
 }
 
+fn read_lines_file(path: str) -> Vec<str> needs { std.sys.Fs } {
+    if path.is_empty() {
+        return []
+    }
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => return []
+        std.Malformed { .. } => return []
+    }
+    let out: Vec<str> = []
+    for line in text.lines() {
+        let t = line.trim()
+        if !t.is_empty() {
+            out.push(t.clone())
+        }
+    }
+    out
+}
+
 /// Executes BloodWhite in headless CLI mode with optional `--stream` NDJSON progress output.
 pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let os = bloodwhite.platform.detect_os()
@@ -24,8 +42,29 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Pr
     let inspect_slug = arg_value(args, "--inspect")
     let kill_app_name = arg_value(args, "--kill-app")
     let trash_path = arg_value(args, "--trash-file")
+    let trash_list_path = arg_value(args, "--trash-list")
+    let exclude_list_path = arg_value(args, "--exclude-list")
     let maint_id = arg_value(args, "--maint")
     let min_mb_str = arg_value(args, "--min-mb")
+
+    if args.contains("--version") {
+        std.sys.Stdio.write_out("BloodWhite ${bloodwhite.platform.APP_VERSION}\n")?
+        return 0
+    }
+
+    // System permission & helper availability summary (never prompts, never handles passwords)
+    if args.contains("--permissions") {
+        let elev_tool = bloodwhite.platform.elevation_tool(os)
+        let has_elev = if !elev_tool.is_empty() { "true" } else { "false" }
+        let has_gio = if bloodwhite.platform.has_gio() { "true" } else { "false" }
+        let has_pac = if bloodwhite.platform.has_paccache() { "true" } else { "false" }
+        let has_snap = if bloodwhite.platform.has_snapper() { "true" } else { "false" }
+        let has_ts = if bloodwhite.platform.has_timeshift() { "true" } else { "false" }
+        let has_dk = if bloodwhite.extras.docker_installed() { "true" } else { "false" }
+        let has_guard = if bloodwhite.platform.has_omarchy_guard() { "true" } else { "false" }
+        std.sys.Stdio.write_out("{\"version\":${bloodwhite.json.q(bloodwhite.platform.APP_VERSION)},\"os\":${bloodwhite.json.q(bloodwhite.platform.os_name(os))},\"elevation_tool\":${bloodwhite.json.q(elev_tool)},\"can_elevate\":${has_elev},\"gio\":${has_gio},\"paccache\":${has_pac},\"snapper\":${has_snap},\"timeshift\":${has_ts},\"docker\":${has_dk},\"omarchy_guard\":${has_guard}}\n")?
+        return 0
+    }
 
     // Memory / RAM telemetry
     if args.contains("--memory") {
@@ -57,7 +96,7 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Pr
         return if ok { 0 } else { 1 }
     }
 
-    // Extra disk tools status (Docker, Broken Launchers, Large Files)
+    // Extra disk tools status (Docker, Broken Launchers, Large Files, Maintenance Tools)
     if args.contains("--extras") {
         let has_docker = bloodwhite.extras.docker_installed()
         let broken = bloodwhite.extras.find_broken_launchers(home)
@@ -84,7 +123,7 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Pr
             if i > 0 { std.sys.Stdio.write_out(",")? }
             let lf = large[i]
             let sz = bloodwhite.cleaner.format_bytes(lf.bytes)
-            std.sys.Stdio.write_out("{\"name\":${bloodwhite.json.q(lf.name)},\"path\":${bloodwhite.json.q(lf.path)},\"bytes\":${lf.bytes},\"size\":${bloodwhite.json.q(sz)}}")?
+            std.sys.Stdio.write_out("{\"name\":${bloodwhite.json.q(lf.name)},\"path\":${bloodwhite.json.q(lf.path)},\"folder\":${bloodwhite.json.q(lf.folder)},\"kind\":${bloodwhite.json.q(lf.kind)},\"bytes\":${lf.bytes},\"size\":${bloodwhite.json.q(sz)},\"modified_s\":${lf.modified_s},\"duplicate_group\":${lf.duplicate_group}}")?
         }
         std.sys.Stdio.write_out("],\"maint_tools\":[")?
         for i in 0..tools.len() {
@@ -96,6 +135,16 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Pr
         }
         std.sys.Stdio.write_out("]}\n")?
         return 0
+    }
+
+    // Move a batch of files safely to Trash from a newline-delimited list file
+    if !trash_list_path.is_empty() {
+        let paths = read_lines_file(trash_list_path)
+        let (moved, failed) = bloodwhite.extras.trash_batch(paths, home, stream)
+        if !stream {
+            std.sys.Stdio.write_out("{\"ok\":${if failed == 0 { "true" } else { "false" }},\"moved\":${moved},\"failed\":${failed}}\n")?
+        }
+        return if failed == 0 { 0 } else { 1 }
     }
 
     // Move a single file or broken shortcut safely to Trash (reversible)
@@ -146,11 +195,11 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Pr
         let summary = bloodwhite.cleaner.scan_all_categories(mut cats, os, home, tmp, stream)
         if stream {
             let elev = bloodwhite.platform.elevation_tool(os)
-            bloodwhite.json.emit_line("{\"event\":\"scan_summary\",\"os\":${bloodwhite.json.q(bloodwhite.platform.os_name(os))},\"elevation\":${bloodwhite.json.q(elev)},\"safe_bytes\":${summary.safe_bytes},\"locked_bytes\":${summary.locked_bytes},\"total_bytes\":${summary.total_bytes},\"protected_count\":${summary.protected_count},\"total_items\":${summary.total_items}}")?
+            bloodwhite.json.emit_line("{\"event\":\"scan_summary\",\"version\":${bloodwhite.json.q(bloodwhite.platform.APP_VERSION)},\"os\":${bloodwhite.json.q(bloodwhite.platform.os_name(os))},\"elevation\":${bloodwhite.json.q(elev)},\"safe_bytes\":${summary.safe_bytes},\"locked_bytes\":${summary.locked_bytes},\"total_bytes\":${summary.total_bytes},\"protected_count\":${summary.protected_count},\"total_items\":${summary.total_items}}")?
             return 0
         }
         if as_json {
-            std.sys.Stdio.write_out("{\"os\":${bloodwhite.json.q(bloodwhite.platform.os_name(os))},\"safe_bytes\":${summary.safe_bytes},\"locked_bytes\":${summary.locked_bytes},\"total_bytes\":${summary.total_bytes},\"protected_count\":${summary.protected_count},\"total_items\":${summary.total_items},\"categories\":[")?
+            std.sys.Stdio.write_out("{\"version\":${bloodwhite.json.q(bloodwhite.platform.APP_VERSION)},\"os\":${bloodwhite.json.q(bloodwhite.platform.os_name(os))},\"safe_bytes\":${summary.safe_bytes},\"locked_bytes\":${summary.locked_bytes},\"total_bytes\":${summary.total_bytes},\"protected_count\":${summary.protected_count},\"total_items\":${summary.total_items},\"categories\":[")?
             for i in 0..cats.len() {
                 if i > 0 { std.sys.Stdio.write_out(",")? }
                 let c = cats[i]
@@ -158,12 +207,12 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Pr
                 let lk = if c.locked { "true" } else { "false" }
                 let cf = if c.check_first { "true" } else { "false" }
                 let en = if c.enabled { "true" } else { "false" }
-                std.sys.Stdio.write_out("{\"index\":${c.index},\"id\":${bloodwhite.json.q(c.slug)},\"title\":${bloodwhite.json.q(c.title)},\"subtitle\":${bloodwhite.json.q(c.subtitle)},\"locked\":${lk},\"check_first\":${cf},\"enabled\":${en},\"bytes\":${c.scanned_bytes},\"size\":${bloodwhite.json.q(size_str)},\"item_count\":${c.item_count},\"protected_count\":${c.protected_count}}")?
+                std.sys.Stdio.write_out("{\"index\":${c.index},\"id\":${bloodwhite.json.q(c.slug)},\"title\":${bloodwhite.json.q(c.title)},\"subtitle\":${bloodwhite.json.q(c.subtitle)},\"locked\":${lk},\"check_first\":${cf},\"enabled\":${en},\"bytes\":${c.scanned_bytes},\"size\":${bloodwhite.json.q(size_str)},\"item_count\":${c.item_count},\"protected_count\":${c.protected_count},\"status_note\":${bloodwhite.json.q(c.status_note)}}")?
             }
             std.sys.Stdio.write_out("]}\n")?
             return 0
         }
-        std.sys.Stdio.write_out("BloodWhite v0.3.0 (${bloodwhite.platform.os_name(os)}) — Safe: ${bloodwhite.cleaner.format_bytes(summary.safe_bytes)}\n")?
+        std.sys.Stdio.write_out("BloodWhite v${bloodwhite.platform.APP_VERSION} (${bloodwhite.platform.os_name(os)}) — Safe: ${bloodwhite.cleaner.format_bytes(summary.safe_bytes)}, System: ${bloodwhite.cleaner.format_bytes(summary.locked_bytes)}\n")?
         return 0
     }
 
@@ -193,14 +242,19 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Pr
         if !cats_csv.is_empty() {
             bloodwhite.cleaner.apply_category_selection(mut cats, cats_csv)
         }
-        let res = bloodwhite.cleaner.clean_selected_categories(cats, os, home, tmp, dry_run, stream)
+        let exclude_paths = read_lines_file(exclude_list_path)
+        let res = bloodwhite.cleaner.clean_selected_categories(cats, os, home, tmp, dry_run, stream, elevate, exclude_paths)
         let freed = bloodwhite.cleaner.format_bytes(res.freed_bytes)
         if stream {
             let dr = if dry_run { "true" } else { "false" }
-            bloodwhite.json.emit_line("{\"event\":\"clean_summary\",\"dry_run\":${dr},\"freed_bytes\":${res.freed_bytes},\"freed\":${bloodwhite.json.q(freed)},\"files_removed\":${res.files_removed},\"protected\":${res.skipped_protected},\"skipped_runtime\":${res.skipped_runtime},\"skipped_locked\":${res.skipped_locked},\"skipped_error\":${res.skipped_error}}")?
+            let er = if res.elevated_ran { "true" } else { "false" }
+            let eo = if res.elevated_ok { "true" } else { "false" }
+            bloodwhite.json.emit_line("{\"event\":\"clean_summary\",\"dry_run\":${dr},\"freed_bytes\":${res.freed_bytes},\"freed\":${bloodwhite.json.q(freed)},\"files_removed\":${res.files_removed},\"protected\":${res.skipped_protected},\"skipped_runtime\":${res.skipped_runtime},\"skipped_locked\":${res.skipped_locked},\"skipped_error\":${res.skipped_error},\"elevated_ran\":${er},\"elevated_ok\":${eo},\"elevated_message\":${bloodwhite.json.q(res.elevated_message)}}")?
         } else if as_json {
             let dr = if dry_run { "true" } else { "false" }
-            std.sys.Stdio.write_out("{\"action\":\"clean\",\"dry_run\":${dr},\"freed_bytes\":${res.freed_bytes},\"freed\":${bloodwhite.json.q(freed)},\"files_removed\":${res.files_removed},\"protected\":${res.skipped_protected},\"skipped_runtime\":${res.skipped_runtime},\"skipped_locked\":${res.skipped_locked},\"skipped_error\":${res.skipped_error}}\n")?
+            let er = if res.elevated_ran { "true" } else { "false" }
+            let eo = if res.elevated_ok { "true" } else { "false" }
+            std.sys.Stdio.write_out("{\"action\":\"clean\",\"dry_run\":${dr},\"freed_bytes\":${res.freed_bytes},\"freed\":${bloodwhite.json.q(freed)},\"files_removed\":${res.files_removed},\"protected\":${res.skipped_protected},\"skipped_runtime\":${res.skipped_runtime},\"skipped_locked\":${res.skipped_locked},\"skipped_error\":${res.skipped_error},\"elevated_ran\":${er},\"elevated_ok\":${eo},\"elevated_message\":${bloodwhite.json.q(res.elevated_message)}}\n")?
         } else {
             let prefix = if dry_run { "[PREVIEW CLEAN]" } else { "[CLEAN]" }
             std.sys.Stdio.write_out("${prefix} ${res.files_removed} items (${freed}), kept safe ${res.skipped_protected} items.\n")?
@@ -225,7 +279,7 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Pr
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
-        if args.contains("--cli") || args.contains("--scan") || args.contains("--inspect") || args.contains("--clean") || args.contains("--check-updates") || args.contains("--update") || args.contains("--all") || args.contains("--memory") || args.contains("--kill-app") || args.contains("--extras") || args.contains("--trash-file") || args.contains("--maint") {
+        if args.contains("--version") || args.contains("--permissions") || args.contains("--cli") || args.contains("--scan") || args.contains("--inspect") || args.contains("--clean") || args.contains("--check-updates") || args.contains("--update") || args.contains("--all") || args.contains("--memory") || args.contains("--kill-app") || args.contains("--extras") || args.contains("--trash-file") || args.contains("--trash-list") || args.contains("--maint") {
             return run_cli(args) catch { std.sys.IoError { .. } => 1 }
         }
         let os = bloodwhite.platform.detect_os()

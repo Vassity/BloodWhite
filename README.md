@@ -7,23 +7,33 @@
 
   <h1>BloodWhite</h1>
 
-  <p><strong>A lightweight PC cleaner &amp; cross-OS software updater powered by a 2.1 MB native <a href="https://github.com/anomalyco/blood">Blood</a> engine.</strong></p>
-  <p>Real-time streaming progress. Exact file &amp; app visibility. Zero browser tampering. Zero telemetry.</p>
+  <p><strong>A lightweight PC cleaner, bulk file manager &amp; cross-OS software updater powered by a 2.3 MB native <a href="https://github.com/anomalyco/blood">Blood</a> engine.</strong></p>
+  <p>Two-pane obsidian desktop UI. Single-prompt elevated cleanup. Bulk FreeDesktop Trash. Zero telemetry.</p>
 
   <p>
     <a href="https://github.com/Vassity/BloodWhite/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Vassity/BloodWhite/ci.yml?branch=main&style=for-the-badge&label=CI" alt="CI Status" /></a>
-    <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/Engine-Blood%20v0.0.22-dc2626?style=for-the-badge" alt="Engine Blood v0.0.22" /></a>
-    <img src="https://img.shields.io/badge/Version-v0.3.1-16191f?style=for-the-badge" alt="Version v0.3.1" />
-    <img src="https://img.shields.io/badge/Tests-24%20MemFs%20Passing-10b981?style=for-the-badge" alt="24 MemFs Tests Passing" />
+    <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/Engine-Blood%20v0.0.28-dc2626?style=for-the-badge" alt="Engine Blood v0.0.28" /></a>
+    <img src="https://img.shields.io/badge/Version-v0.4.0-16191f?style=for-the-badge" alt="Version v0.4.0" />
+    <img src="https://img.shields.io/badge/Tests-30%20Passing-10b981?style=for-the-badge" alt="30 Tests Passing" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-f8fafc?style=for-the-badge" alt="MIT License" /></a>
   </p>
 </div>
 
 ---
 
+## What's New in v0.4.0
+
+- **Redesigned Obsidian Workbench UI**: Clean two-pane desktop shell (`Overview`, `Cleaner`, `Large Files`, `Tools`, `Memory`, `Updates`, `Activity`), `Ctrl+K` Command Palette, contextual sticky bottom action bar, collapsible live `Logs` drawer, and in-app confirmation modals.
+- **Single-Prompt Elevated Cleanup (`pkexec`)**: System categories (`Old App Installers`, `Old System Logs`, `Crash Reports`, `Unused Helper Apps`, `Old Backup Snapshots`) are checkable and execute inside **one single OS `pkexec` prompt** using `paccache -rk2`, `journalctl --vacuum-time=7d`, non-recursive coredump cleanup, `pacman -Rns` orphan removal, and `snapper cleanup number`.
+- **Bulk Multi-Select Large Files & Broken Shortcuts**: Search, folder/type/age filters, duplicate size hints, **Shift+Click range selection**, smart presets (`> 1 GB`, `> 30d`, `All matching`), and streamed FreeDesktop Trash (`gio trash` / `.trashinfo` fallback) with zero silent truncation.
+- **Per-Item Cleaner Selection**: Expand any user-space category and uncheck individual files/folders to keep them safe (`--exclude-list`).
+- **Hardened & Upgraded**: Migrated to **Blood `v0.0.28`**, unified version `0.4.0`, zero inline `onclick` handlers, offline-safe typography, CSRF/path-traversal guards, and **30 passing tests**.
+
+---
+
 ## Real App Screenshots
 
-These are sanitized captures of the running **BloodWhite v0.3.1** interface using demo data — no personal paths or system info.
+These are sanitized captures of the previous **v0.3.1** interface using demo data — no personal paths or system info. *(New v0.4.0 screenshots coming soon.)*
 
 ### 1. Home (2-Step Clean & Update)
 Clear two-step flows: click **`SCAN`** → switches to **`CLEAN`** with the exact MB/GB found; click **`CHECK`** → switches to **`UPDATE`** to install all pending apps in bulk. Flanked by dual precision dials, live progress ticker, and a live **Memory Available** summary tile.
@@ -64,7 +74,7 @@ Mobile operating systems (iOS/Android) sandbox apps from deleting other apps' ca
 
 ## Why BloodWhite?
 
-BloodWhite is the complete evolution of [Vassity/EasyClean](https://github.com/Vassity/EasyClean), rewritten in **[Blood](https://github.com/anomalyco/blood)** (`v0.0.22`) to eliminate bloated runtimes, adware, blind deletions, and silent background behavior:
+BloodWhite is the complete evolution of [Vassity/EasyClean](https://github.com/Vassity/EasyClean), rewritten in **[Blood](https://github.com/anomalyco/blood)** (`v0.0.28`) to eliminate bloated runtimes, adware, blind deletions, and silent background behavior:
 
 - **Live NDJSON Streaming (`--stream`)**: Nothing freezes. Every folder scanned, file removed/skipped, and app update discovered streams line-by-line into the UI over Server-Sent Events (SSE).
 - **Disjoint Category Isolation**: Cleaning `User caches` (`~/.cache`) **explicitly skips** nested subdirectories owned by separate categories (`yay`, `paru`, `pip`, `uv`, `go-build`, `yarn`, `pnpm`, `bun`, `huggingface`, `ms-playwright`, `puppeteer`, `Cypress`, `electron`). Unchecking a category actually protects it.
@@ -81,7 +91,7 @@ BloodWhite is the complete evolution of [Vassity/EasyClean](https://github.com/V
 flowchart LR
     UI["Digital Cockpit UI\n(web/cockpit.html)"] <-->|"SSE + Selected IDs"| Bridge["Local Bridge\n(scripts/bloodwhite-app)"]
     Mobile["Mobile Companion\n(web/index.html)"] <-->|"LAN + Random 4-Digit PIN"| Bridge
-    Bridge <-->|"NDJSON --stream"| Engine["Blood v0.0.22 Engine\n(2.1 MB Native Binary)"]
+    Bridge <-->|"NDJSON --stream"| Engine["Blood v0.0.28 Engine\n(2.3 MB Native Binary)"]
     Engine --> Cleaner["Disjoint Cleaner\n+ Runtime/Browser Guards"]
     Engine --> Updater["Two-Step Updater\n(check → pkexec apply)"]
 ```
@@ -116,7 +126,7 @@ flowchart LR
 ## Installation (Linux)
 
 ### Requirements
-- [Blood `v0.0.22`](https://github.com/anomalyco/blood) (`~/.blood/bin/blood`)
+- [Blood `v0.0.28`](https://github.com/anomalyco/blood) (`~/.blood/bin/blood`)
 - Clang 19+, Python 3 (stdlib only — zero pip packages), and Chromium/Chrome/Brave (for the standalone `--app=` window)
 
 ### Build & Install into Your App Launcher
@@ -125,10 +135,10 @@ flowchart LR
 git clone https://github.com/Vassity/BloodWhite.git
 cd BloodWhite
 
-# Verify all 24 MemFs unit tests & typecheck
+# Verify all 30 unit tests & typecheck
 make test && make check
 
-# Build the 2.1 MB native Blood engine
+# Build the 2.3 MB native Blood engine
 make build
 
 # Install binary, launcher, UI assets, icon & .desktop entry
@@ -149,6 +159,9 @@ Create `~/.local/share/applications/bloodwhite.desktop`, run `update-desktop-dat
 Every UI action maps directly to a scriptable CLI command on `~/.local/bin/bloodwhite-engine`:
 
 ```sh
+# Inspect permissions & helper availability (pkexec, gio, paccache, snapper)
+bloodwhite-engine --permissions
+
 # Scan all 10 categories (human, JSON, or live NDJSON stream)
 bloodwhite-engine --scan
 bloodwhite-engine --scan --json
@@ -157,11 +170,17 @@ bloodwhite-engine --scan --stream
 # Inspect every exact file/folder inside a category
 bloodwhite-engine --inspect user_caches
 
-# Dry-run clean ONLY selected categories (zero files deleted)
-bloodwhite-engine --clean --categories user_caches,trash_bins --dry-run --stream
+# Dry-run clean ONLY selected categories (including system categories safely)
+bloodwhite-engine --clean --categories user_caches,package_cache,system_logs --dry-run --stream
 
-# Live clean selected categories
-bloodwhite-engine --clean --categories user_caches,build_caches --stream
+# Live clean selected categories (add --elevate to run checked system categories in ONE pkexec prompt)
+bloodwhite-engine --clean --categories user_caches,build_caches,package_cache --elevate --stream
+
+# Exclude specific items when cleaning (newline-delimited path list)
+bloodwhite-engine --clean --categories developer_caches --exclude-list keep.txt --stream
+
+# Bulk move many large files or broken shortcuts safely to FreeDesktop Trash
+bloodwhite-engine --trash-list files.txt --stream
 
 # Check pending app updates across Flatpak, Pacman, and AUR
 bloodwhite-engine --check-updates
@@ -182,7 +201,7 @@ bloodwhite-engine --update --sources flatpak,pacman --elevate --stream
 - **Why does `LOCKED` require elevation?**
   System package caches (`/var/cache/pacman/pkg`), `systemd` journals, coredumps, orphan packages, and snapshots belong to `root`. BloodWhite never runs them silently.
 - **Is Blood production-ready?**
-  Blood `v0.0.22` is pre-alpha software (Windows `x86_64` is experimental). BloodWhite mitigates filesystem risk with `std.sys.MemFs` unit tests, dry-run preview mode, and strict category isolation.
+  Blood `v0.0.28` is pre-alpha software (Windows `x86_64` is experimental). BloodWhite mitigates filesystem risk with `std.sys.MemFs` unit tests, dry-run preview mode, and strict category isolation.
 
 ---
 

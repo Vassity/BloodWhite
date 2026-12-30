@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.4.0 — 2026-12-30
+Complete desktop workbench redesign, single-prompt elevated system cleanup, bulk multi-select Trash manager, and Blood `0.0.28` migration.
+
+### UI & UX Redesign
+- **Obsidian Two-Pane Desktop Shell (`web/cockpit.html`)**: Replaced the noisy carbon-weave top-bar layout and circular dials with a calm, high-contrast two-pane workbench (fixed left sidebar rail, compact top bar with active-only hairline progress bar, scrollable main pane, contextual sticky bottom action bar, and collapsible Terminal-style live `Logs` drawer).
+- **7 Dedicated Views**: `Overview`, `Cleaner`, `Large Files`, `Tools`, `Memory`, `Updates`, and `Activity`.
+- **Command Palette (`Ctrl+K`) & In-App Modals**: Replaced all native browser `confirm()` dialogs with accessible in-app confirmation modals, toast notifications, Permissions & System Helpers dialog, and a redesigned Phone Remote modal.
+- **Zero External Font Pings**: Uses crisp local/system sans & monospace stacks with `tabular-nums`, inline SVG icons, and offline-safe rendering.
+- **Security & Performance Fixes**: Removed all inline `onclick` string-interpolated handlers in favor of `esc()` + delegated `data-*` listeners; eliminated layout-thrashing `pointermove` `getBoundingClientRect()` calls; reused a single `AudioContext`; added CSRF `Sec-Fetch-Site` check, body size cap, and slug validation in `scripts/bloodwhite-app`.
+
+### Elevated Cleanup & Per-Item Selection
+- **Checkable Password-Protected Categories**: System categories (`Old App Installers`, `Old System Logs`, `Crash Reports`, `Unused Helper Apps`, `Old Backup Snapshots`) are now checkable whenever `pkexec` is available.
+- **Single Batched `pkexec` Prompt**: All checked privileged categories run inside **one single OS `pkexec` invocation** using hardcoded safe snippets (`paccache -rk2` / `-ruk0`, `journalctl --vacuum-time=7d --vacuum-size=100M`, non-recursive coredump cleanup, `pacman -Rns` for orphans with Omarchy guard awareness, and `snapper cleanup number`).
+- **Accurate Read-Only System Scanning**: Uses `paccache -dk2`, `journalctl --disk-usage`, `pacman -Qdtq` + `pacman -Qi`, and honest `needs_permission` / `not_installed` status reporting for snapshots.
+- **Per-Item Selection in Cleaner**: Expanded user-space categories expose individual item checkboxes (`--exclude-list`) so users can keep specific files/folders without unchecking the whole category.
+- **Cleaner Precision Fixes**: Token-boundary matching for `edge` and `login` avoids false positives on `knowledge`, `ledger`, `bridge`, and `elogind`; skips browser keyword filtering on `/var/cache/pacman/pkg` package archives; empties FreeDesktop Trash `info/` and `expunged/` alongside `files/`; raised deep directory sizing depth from 3 to 5.
+
+### Bulk Large Files & FreeDesktop Trash
+- **Dedicated `Large Files` Manager**: Full search, folder dropdown, file type chips (`Video`, `Archive`, `Disk Image`, `AI Model`, `Audio`, `Installer`, `Other`), size threshold (`100 MB+` to `5 GB+`), age filter (`>7d` / `>30d` / `>90d` / `>180d`), sort order, exact-size duplicate candidate hints, **Shift+Click range selection**, `Select all shown`, `Select all matching`, `Select > 1 GB`, `Select > 30d`, `Invert`, `Reveal in folder`, and **no silent 25-file truncation**.
+- **Streamed Batch Trash (`--trash-list`)**: Moves dozens or hundreds of selected large files or broken shortcuts in one streamed request via `gio trash` (with collision-safe rename + `.trashinfo` fallback), enforcing strict `home/` boundary and rejecting `..` traversal segments.
+- **Faster Sorting**: Upgraded both `src/extras.blood` and `src/memory.blood` from $O(N^2)$ selection sort to Shell sort.
+
+### Toolchain & Tests
+- Upgraded `package.blood` and GitHub Actions CI from Blood `0.0.22` to **`0.0.28`**, dropped unused `http` and `walk` dependencies, added `motion`, unified version string (`bloodwhite.platform.APP_VERSION = "0.4.0"`), and expanded to **30 passing unit tests** (`make test && make check && make build`).
+
 ## v0.3.1 — 2026-12-25
 - Enlarged tachometer dials (`256px` outer / `168px` button) and shortened inner button labels (`SCAN`, `CLEAN`, `CHECK`, `UPDATE`, `AGAIN`) so text never overflows.
 - Upgraded typography to `Space Grotesk` + `Plus Jakarta Sans` + `JetBrains Mono`.

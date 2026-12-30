@@ -267,8 +267,8 @@ pub fn build_update_plan(os: bloodwhite.platform.OsKind, sources_csv: str, eleva
                     requires_elevation: false,
                 })
             }
-            let has_omarchy_guard = bloodwhite.platform.has_tool("/usr/bin/omarchy-update-pacman-guard")
-            if bloodwhite.platform.has_tool("/usr/bin/pacman") && (!filter_on || bloodwhite.cleaner.slug_in_csv("pacman", sources_csv)) {
+            let has_omarchy_guard = bloodwhite.platform.has_omarchy_guard()
+            if elevate && bloodwhite.platform.has_tool("/usr/bin/pacman") && (!filter_on || bloodwhite.cleaner.slug_in_csv("pacman", sources_csv)) {
                 let pac_args: Vec<str> = if has_omarchy_guard {
                     ["env", "OMARCHY_ALLOW_DIRECT_PACMAN=1", "pacman", "-Syu", "--noconfirm"]
                 } else {
@@ -292,7 +292,7 @@ pub fn build_update_plan(os: bloodwhite.platform.OsKind, sources_csv: str, eleva
                     })
                 }
             }
-            if bloodwhite.platform.has_tool("/usr/bin/yay") && (!filter_on || bloodwhite.cleaner.slug_in_csv("aur", sources_csv)) {
+            if elevate && bloodwhite.platform.has_tool("/usr/bin/yay") && (!filter_on || bloodwhite.cleaner.slug_in_csv("aur", sources_csv)) {
                 if has_omarchy_guard && has_pkexec {
                     steps.push(UpdateStep {
                         source: "aur",
@@ -318,7 +318,7 @@ pub fn build_update_plan(os: bloodwhite.platform.OsKind, sources_csv: str, eleva
                         requires_elevation: true,
                     })
                 }
-            } else if bloodwhite.platform.has_tool("/usr/bin/paru") && (!filter_on || bloodwhite.cleaner.slug_in_csv("aur", sources_csv)) {
+            } else if elevate && bloodwhite.platform.has_tool("/usr/bin/paru") && (!filter_on || bloodwhite.cleaner.slug_in_csv("aur", sources_csv)) {
                 if has_omarchy_guard && has_pkexec {
                     steps.push(UpdateStep {
                         source: "aur",
@@ -508,15 +508,17 @@ test "Linux plan passes OMARCHY_ALLOW_DIRECT_PACMAN=1 when Omarchy guard exists"
     }
 }
 
-test "Linux plan uses pkexec pacman -Syu and yay --sudo pkexec for real bulk updates" {
+test "Linux plan uses pkexec pacman -Syu and yay --sudo pkexec when elevate=true, skips when elevate=false" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/usr/bin")?
         std.sys.write_text("/usr/bin/pacman", "")?
         std.sys.write_text("/usr/bin/yay", "")?
         std.sys.write_text("/usr/bin/pkexec", "")?
-        let plan = build_update_plan(.Linux, "pacman,aur", false)
-        assert plan.len() == 2
-        assert plan[0].program == "pkexec"
-        assert plan[1].program == "yay"
+        let plan_elev = build_update_plan(.Linux, "pacman,aur", true)
+        assert plan_elev.len() == 2
+        assert plan_elev[0].program == "pkexec"
+        assert plan_elev[1].program == "yay"
+        let plan_no_elev = build_update_plan(.Linux, "pacman,aur", false)
+        assert plan_no_elev.len() == 0
     }
 }

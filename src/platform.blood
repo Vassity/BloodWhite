@@ -1,5 +1,7 @@
 namespace bloodwhite.platform
 
+pub const APP_VERSION: str = "0.4.0"
+
 @derive(Copy, Eq, Hash)
 pub enum OsKind {
     Linux,
@@ -103,6 +105,36 @@ pub fn elevation_tool(os: OsKind) -> str needs { std.sys.Fs } {
 /// Checks whether a tool binary exists at `path`.
 pub fn has_tool(path: str) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+/// Checks whether an OS graphical elevation tool (`pkexec` / `osascript`) is available.
+pub fn elevation_available(os: OsKind) -> bool needs { std.sys.Fs } {
+    !elevation_tool(os).is_empty()
+}
+
+/// Checks whether the Omarchy direct-pacman guard hook is installed.
+pub fn has_omarchy_guard() -> bool needs { std.sys.Fs } {
+    has_tool("/usr/bin/omarchy-update-pacman-guard")
+}
+
+/// Checks whether FreeDesktop `gio` trash helper is installed.
+pub fn has_gio() -> bool needs { std.sys.Fs } {
+    has_tool("/usr/bin/gio")
+}
+
+/// Checks whether `paccache` (`pacman-contrib`) is installed.
+pub fn has_paccache() -> bool needs { std.sys.Fs } {
+    has_tool("/usr/bin/paccache")
+}
+
+/// Checks whether `snapper` is installed.
+pub fn has_snapper() -> bool needs { std.sys.Fs } {
+    has_tool("/usr/bin/snapper")
+}
+
+/// Checks whether `timeshift` is installed.
+pub fn has_timeshift() -> bool needs { std.sys.Fs } {
+    has_tool("/usr/bin/timeshift")
 }
 
 test "os_name formats all targets" {

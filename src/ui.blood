@@ -1,6 +1,6 @@
 namespace bloodwhite.ui_cockpit
 
-pub const APP_VERSION: str = "0.3.1"
+pub const APP_VERSION: str = bloodwhite.platform.APP_VERSION
 
 @derive(Copy, Eq)
 pub enum Msg {
@@ -105,9 +105,9 @@ pub fn draw(s: CockpitState, mut v: ui.View<Msg>) {
     })
 
     // Spring-animated RPM sweep bar for Ferrari ignition feel
-    let rpm_spring = ui.motion.Token {
-        enter: ui.motion.Spring { duration: 0.35, bounce: 0.22 },
-        exit: ui.motion.Spring { duration: 0.25, bounce: 0.0 },
+    let rpm_spring = motion.Token {
+        enter: motion.Spring { duration: 0.35, bounce: 0.22 },
+        exit: motion.Spring { duration: 0.25, bounce: 0.0 },
     }
     let rpm_anim = v.spring("rpm", s.rpm_target, rpm_spring)
 
@@ -152,7 +152,7 @@ pub fn draw(s: CockpitState, mut v: ui.View<Msg>) {
                 fade_exit: true,
             })
             v.row("companion_bar", ui.Box { w: .Fill, align: .Center, gap: 10.0, style: comp_st }) { mut v =>
-                v.text("comp_txt", "Mobile Companion ready at http://0.0.0.0:7878  •  PIN: ${s.companion_pin}", sub_st)
+                v.text("comp_txt", "Mobile Companion enabled via local bridge  •  PIN: ${s.companion_pin}", sub_st)
             }
         }
 
@@ -300,7 +300,7 @@ pub fn on(mut s: CockpitState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) needs { s
         .ToggleCompanion => {
             s.companion_open = !s.companion_open
             if s.companion_open {
-                s.logs.push("[COMPANION] Local Mobile Web bridge enabled on :7878 (PIN ${s.companion_pin})")
+                s.logs.push("[COMPANION] Use the desktop launcher to expose the PIN-protected LAN bridge.")
             }
         }
         .ToggleCategory(idx) => {
@@ -330,7 +330,7 @@ pub fn on(mut s: CockpitState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) needs { s
             s.busy = true
             s.rpm_target = 1.0
             bloodwhite.sound.play_ignition(s.muted)
-            let res = bloodwhite.cleaner.clean_selected_categories(s.categories, s.os, s.home, s.tmp, false, false)
+            let res = bloodwhite.cleaner.clean_selected_categories(s.categories, s.os, s.home, s.tmp, false, false, false, [])
             for line in res.logs {
                 s.logs.push(line.clone())
             }
