@@ -1,0 +1,24 @@
+name: Feature request
+description: Suggest a new cleaner tool, UI improvement, or OS integration
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or motivation
+      description: What workflow is frustrating or missing today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe how you'd like it to behave.
+    validations:
+      required: true
+  - type: textarea
+    id: safety
+    attributes:
+      label: Safety / permission notes
+      description: Does this touch system files, require pkexec, or delete user data?

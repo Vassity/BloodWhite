@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=BloodWhite
+GenericName=PC Cleaner & Software Updater
+Comment=Native system cleaner, bulk Trash manager & cross-OS software updater written in Blood
+Exec=bloodwhite-app
+Icon=bloodwhite
+Terminal=false
+Type=Application
+StartupWMClass=BloodWhite
+Categories=System;Utility;
+Keywords=bloodwhite;clean;cleaner;update;updater;cache;maintenance;trash;memory;blood;
